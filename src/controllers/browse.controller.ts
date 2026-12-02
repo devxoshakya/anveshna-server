@@ -1,3 +1,4 @@
+import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
 import { mapAnime, toPagination } from "../mappers/anime";
 import type { SearchQuery, TrendingQuery } from "../schemas/params";
 import { fetchMediaPage } from "../services/anilist";
@@ -12,19 +13,32 @@ export async function getTrending(
   deps: Deps = { fetchMediaPage },
 ) {
   const now = currentSeason();
+  const season = query.season ?? now.season;
+  const year = query.year ?? now.year;
 
-  const page = await deps.fetchMediaPage({
-    page: query.page,
-    perPage: query.perPage,
-    season: query.season ?? now.season,
-    year: query.year ?? now.year,
-    sort: "TRENDING_DESC",
-  });
+  return responseCache.getOrSet(
+    cacheKey("trending", {
+      page: query.page,
+      perPage: query.perPage,
+      season,
+      year,
+    }),
+    CACHE_TTL.trending,
+    async () => {
+      const page = await deps.fetchMediaPage({
+        page: query.page,
+        perPage: query.perPage,
+        season,
+        year,
+        sort: "TRENDING_DESC",
+      });
 
-  return {
-    data: (page.media ?? []).map(mapAnime),
-    pagination: toPagination(page.pageInfo),
-  };
+      return {
+        data: (page.media ?? []).map(mapAnime),
+        pagination: toPagination(page.pageInfo),
+      };
+    },
+  );
 }
 
 export async function searchAnime(
@@ -36,20 +50,36 @@ export async function searchAnime(
     .map((genre) => genre.trim())
     .filter(Boolean);
 
-  const page = await deps.fetchMediaPage({
-    page: query.page,
-    perPage: query.perPage,
-    search: query.q,
-    genres: genres?.length ? genres : null,
-    season: query.season,
-    year: query.year,
-    format: query.format,
-    status: query.status,
-    sort: query.sort,
-  });
+  return responseCache.getOrSet(
+    cacheKey("search", {
+      q: query.q ?? "",
+      page: query.page,
+      perPage: query.perPage,
+      genres: genres?.join(",") ?? "",
+      season: query.season ?? "",
+      year: query.year ?? "",
+      format: query.format ?? "",
+      status: query.status ?? "",
+      sort: query.sort,
+    }),
+    CACHE_TTL.search,
+    async () => {
+      const page = await deps.fetchMediaPage({
+        page: query.page,
+        perPage: query.perPage,
+        search: query.q,
+        genres: genres?.length ? genres : null,
+        season: query.season,
+        year: query.year,
+        format: query.format,
+        status: query.status,
+        sort: query.sort,
+      });
 
-  return {
-    data: (page.media ?? []).map(mapAnime),
-    pagination: toPagination(page.pageInfo),
-  };
+      return {
+        data: (page.media ?? []).map(mapAnime),
+        pagination: toPagination(page.pageInfo),
+      };
+    },
+  );
 }

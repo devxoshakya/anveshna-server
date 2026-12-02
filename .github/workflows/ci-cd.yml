@@ -1,0 +1,129 @@
+name: CI and deploy
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test tests
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and push AMD64 image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build \
+            --platform linux/amd64 \
+            --tag "$image:$GITHUB_SHA" \
+            --tag "$image:latest" \
+            --push .
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs:
+      - test
+      - publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      ORACLE_VM_HOST: ${{ secrets.ORACLE_VM_HOST }}
+      ORACLE_VM_USER: ${{ secrets.ORACLE_VM_USER }}
+      ORACLE_VM_SSH_KEY: ${{ secrets.ORACLE_VM_SSH_KEY }}
+      ORACLE_VM_KNOWN_HOSTS: ${{ secrets.ORACLE_VM_KNOWN_HOSTS }}
+      ORACLE_VM_DEPLOY_DIR: ${{ vars.ORACLE_VM_DEPLOY_DIR }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GHCR_USERNAME: ${{ github.actor }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy image over SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ORACLE_VM_HOST:?Set the ORACLE_VM_HOST repository secret}"
+          : "${ORACLE_VM_USER:?Set the ORACLE_VM_USER repository secret}"
+          : "${ORACLE_VM_SSH_KEY:?Set the ORACLE_VM_SSH_KEY repository secret}"
+          : "${ORACLE_VM_KNOWN_HOSTS:?Set the ORACLE_VM_KNOWN_HOSTS repository secret}"
+          : "${ORACLE_VM_DEPLOY_DIR:?Set the ORACLE_VM_DEPLOY_DIR repository variable}"
+
+          if [[ ! "$ORACLE_VM_DEPLOY_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo "ORACLE_VM_DEPLOY_DIR must be an absolute path without spaces."
+            exit 1
+          fi
+
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]'):$GITHUB_SHA"
+          remote="$ORACLE_VM_USER@$ORACLE_VM_HOST"
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$ORACLE_VM_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$ORACLE_VM_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          ssh_args=(-i "$key_file" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+
+          ssh "${ssh_args[@]}" "$remote" "mkdir -p '$ORACLE_VM_DEPLOY_DIR'"
+          scp "${ssh_args[@]}" docker-compose.yml \
+            "$remote:$ORACLE_VM_DEPLOY_DIR/docker-compose.yml"
+
+          printf '%s' "$GHCR_TOKEN" | ssh "${ssh_args[@]}" "$remote" \
+            "docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin"
+          if ! ssh "${ssh_args[@]}" "$remote" "docker pull '$image'"; then
+            ssh "${ssh_args[@]}" "$remote" "docker logout ghcr.io" || true
+            exit 1
+          fi
+          ssh "${ssh_args[@]}" "$remote" "docker logout ghcr.io"
+
+          ssh "${ssh_args[@]}" "$remote" bash -s -- "$ORACLE_VM_DEPLOY_DIR" "$image" <<'REMOTE'
+          set -euo pipefail
+          deploy_dir="$1"
+          image="$2"
+          cd "$deploy_dir"
+          test -f .env
+          export ANVESHNA_IMAGE="$image"
+          docker compose config -q
+          docker compose up -d --no-build --remove-orphans
+          container="$(docker compose ps -q api)"
+          for attempt in $(seq 1 30); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' "$container")"
+            if [ "$status" = healthy ]; then
+              echo "API is healthy."
+              exit 0
+            fi
+            if [ "$status" = unhealthy ]; then
+              docker compose logs --tail=100 api
+              exit 1
+            fi
+            sleep 2
+          done
+          docker compose logs --tail=100 api
+          exit 1
+          REMOTE

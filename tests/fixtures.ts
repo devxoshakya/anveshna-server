@@ -281,6 +281,7 @@ export const anikotoStream: AnikotoStream = {
   m3u8: "https://cdn.example/master.m3u8",
   referer: "https://megaplay.buzz/",
   subtitles: [{ lang: "English", url: "https://cdn.example/en.vtt" }],
+  serverName: "HD-1",
   type: "hls",
 };
 
@@ -308,7 +309,6 @@ export const desidubStream: DesidubStream = {
   ],
   serverName: "VidMoly",
   type: "hls",
-  dubGroup: "Hindi",
 };
 
 export const megaplayStream: MegaPlayStream = {

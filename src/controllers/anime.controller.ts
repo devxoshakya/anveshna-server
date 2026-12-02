@@ -1,4 +1,8 @@
-import type { EpisodeParams, StreamQuery } from "../schemas/params";
+import type {
+  EpisodeParams,
+  EpisodeQuery,
+  StreamQuery,
+} from "../schemas/params";
 import { getAnimeDetail } from "../services/detail";
 import { getAnimeEpisodes } from "../services/episodes";
 import { getEpisodeStreams } from "../services/streams";
@@ -24,9 +28,15 @@ export async function getAnimeDetailPage(
 
 export async function getAnimeEpisodesPage(
   id: number,
+  query: EpisodeQuery,
   deps: EpisodeDeps = { getAnimeEpisodes },
 ) {
-  return { data: await deps.getAnimeEpisodes(id) };
+  return {
+    data: await deps.getAnimeEpisodes(id, {
+      provider: query.provider,
+      probe: query.probe,
+    }),
+  };
 }
 
 export async function getAnimeStreamsPage(

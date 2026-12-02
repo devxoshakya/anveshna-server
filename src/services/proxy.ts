@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 function withRef(url: string, referer?: string | null): string {
   const ref = referer ? `&ref=${encodeURIComponent(referer)}` : "";
   return `${url}${ref}`;
@@ -22,14 +24,67 @@ export function proxySubtitleUrl(
 export function proxyVideoUrl(
   baseUrl: string,
   url: string,
+  referer?: string | null,
 ): string {
-  return `${baseUrl}/api/proxy/video?url=${encodeURIComponent(url)}`;
+  return `${baseUrl}/api/proxy/video?url=${encodeURIComponent(url)}${withRef("", referer)}`;
+}
+
+export function proxySegmentUrl(
+  baseUrl: string,
+  url: string,
+  referer?: string | null,
+): string {
+  return `${baseUrl}/api/proxy/segment?url=${encodeURIComponent(url)}${withRef("", referer)}`;
+}
+
+type HlsUriKind = "playlist" | "segment" | "subtitle";
+
+function uriKindForTag(line: string): HlsUriKind {
+  if (
+    line.startsWith("#EXT-X-KEY") ||
+    line.startsWith("#EXT-X-MAP") ||
+    line.startsWith("#EXT-X-PART") ||
+    line.startsWith("#EXT-X-PRELOAD-HINT") ||
+    line.startsWith("#EXT-X-SESSION-KEY") ||
+    line.startsWith("#EXT-X-SESSION-DATA")
+  ) {
+    return "segment";
+  }
+
+  if (line.startsWith("#EXT-X-RENDITION-REPORT")) {
+    return "playlist";
+  }
+
+  if (line.startsWith("#EXT-X-MEDIA")) {
+    const type = line.match(/TYPE=([^,]+)/)?.[1]?.trim();
+    return type === "SUBTITLES" || type === "CLOSED-CAPTIONS"
+      ? "subtitle"
+      : "playlist";
+  }
+
+  return "playlist";
+}
+
+function proxiedUri(
+  baseUrl: string,
+  uri: string,
+  base: URL,
+  referer: string | null | undefined,
+  kind: HlsUriKind,
+): string {
+  const absolute = new URL(uri, base).toString();
+  if (kind === "segment") return proxySegmentUrl(baseUrl, absolute, referer);
+  if (kind === "subtitle") return proxySubtitleUrl(baseUrl, absolute, referer);
+  return proxyHlsUrl(baseUrl, absolute, referer);
 }
 
 /**
- * Rewrite every URI in an HLS playlist through the local proxy. This handles
- * variants, segments, encryption keys, init maps and alternate audio/subtitle
- * renditions. Relative URIs are resolved against the playlist URL first.
+ * Rewrite every URI in an HLS playlist through the local proxy.
+ *
+ * Playlists and segments must be handled differently: a variant is another
+ * m3u8 that needs rewriting, but a segment is binary and must be passed through
+ * untouched. Keys, init maps and subtitles also need their own pass-through
+ * route, otherwise the HLS rewriter would corrupt them.
  */
 export function rewriteHlsPlaylist(
   playlist: string,
@@ -38,11 +93,13 @@ export function rewriteHlsPlaylist(
   referer?: string | null,
 ): string {
   const base = new URL(sourceUrl);
-  const proxied = (uri: string) =>
-    proxyHlsUrl(baseUrl, new URL(uri, base).toString(), referer);
+  const lines = playlist.split(/\r?\n/);
+  const isMaster = lines.some((line) =>
+    line.trim().startsWith("#EXT-X-STREAM-INF"),
+  );
 
   let hasDefaultAudio = false;
-  for (const line of playlist.split(/\r?\n/)) {
+  for (const line of lines) {
     if (
       line.includes("#EXT-X-MEDIA:TYPE=AUDIO") &&
       line.includes("DEFAULT=YES")
@@ -54,8 +111,7 @@ export function rewriteHlsPlaylist(
 
   let firstAudioMarked = false;
 
-  return playlist
-    .split(/\r?\n/)
+  return lines
     .map((line) => {
       const trimmed = line.trim();
       if (!trimmed) return line;
@@ -73,14 +129,20 @@ export function rewriteHlsPlaylist(
       }
 
       if (processed.trim().startsWith("#") && processed.includes("URI=")) {
+        const kind = uriKindForTag(processed.trim());
         return processed.replace(
-          /URI="([^"]+)"/g,
-          (_match, uri: string) => `URI="${proxied(uri)}"`,
+          /(^|[,:])URI="([^"]+)"/g,
+          (_match, prefix: string, uri: string) =>
+            `${prefix}URI="${proxiedUri(baseUrl, uri, base, referer, kind)}"`,
         );
       }
 
       if (processed.trim().startsWith("#")) return processed;
-      return proxied(trimmed);
+
+      // A master playlist's bare URI is a variant playlist; a media
+      // playlist's bare URI is a binary segment.
+      const kind: HlsUriKind = isMaster ? "playlist" : "segment";
+      return proxiedUri(baseUrl, trimmed, base, referer, kind);
     })
     .join("\n");
 }
@@ -104,6 +166,57 @@ export function srtToVtt(input: string): string {
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+const PRIVATE_V4 = [
+  /^0\./,
+  /^10\./,
+  /^127\./,
+  /^169\.254\./,
+  /^192\.168\./,
+  /^172\.(?:1[6-9]|2\d|3[01])\./,
+];
+
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+
+  const version = isIP(host);
+  if (version === 4) return PRIVATE_V4.some((pattern) => pattern.test(host));
+  if (version === 6) {
+    return (
+      host === "::1" ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe80")
+    );
+  }
+
+  return false;
+}
+
+/**
+ * The proxies are public, so refuse obvious SSRF targets. This is not a
+ * substitute for a full egress firewall, but it blocks the common
+ * localhost/private-network cases and non-HTTP schemes.
+ */
+export function assertSafeProxyUrl(raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("Invalid upstream URL");
+  }
+
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("Only http and https upstream URLs are supported");
+  }
+
+  if (isPrivateHost(url.hostname)) {
+    throw new Error("Private network upstream URLs are not allowed");
+  }
+
+  return url;
+}
 
 function upstreamHeaders(referer?: string | null): HeadersInit {
   const headers: Record<string, string> = {
@@ -129,7 +242,8 @@ export async function fetchText(
   referer?: string | null,
   timeoutMs = 15_000,
 ): Promise<string> {
-  const response = await fetch(url, {
+  const safeUrl = assertSafeProxyUrl(url);
+  const response = await fetch(safeUrl, {
     headers: upstreamHeaders(referer),
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -144,14 +258,19 @@ export async function fetchText(
 export async function fetchVideo(
   url: string,
   range?: string | null,
+  referer?: string | null,
 ): Promise<Response> {
-  const headers = upstreamHeaders(null);
+  const safeUrl = assertSafeProxyUrl(url);
+  const headers = upstreamHeaders(referer);
   if (range) {
     (headers as Record<string, string>).Range = range;
   }
 
-  return fetch(url, {
+  // Video/segment bodies can be streamed for minutes. This timeout only guards
+  // against a completely stalled upstream; a short timeout would cut off
+  // large MP4 files while the client is still playing.
+  return fetch(safeUrl, {
     headers,
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(600_000),
   });
 }

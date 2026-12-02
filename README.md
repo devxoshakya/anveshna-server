@@ -1,20 +1,11 @@
 # anveshna-server
 
-Read-only REST API for the Anveshna anime UI, backed by the public AniList
-GraphQL API.
+Read-only REST API for the Anveshna anime UI. It combines AniList metadata with
+Anikoto, MegaPlay and DesiDub streaming sources, plus a small MAL enrichment for
+scores and artwork.
 
-## Setup
-
-```sh
-bun install
-bun run dev
-```
-
-```sh
-bun test
-bun run typecheck
-bun run deploy
-```
+The service runs TypeScript directly on Bun in Docker (no build step and no
+Cloudflare Workers).
 
 ## Endpoints
 
@@ -23,19 +14,156 @@ bun run deploy
 | GET | `/api/home` | Trending, popular, top rated, top airing, upcoming in one request |
 | GET | `/api/trending` | Seasonal trending page |
 | GET | `/api/search` | Search and filtered listings |
+| GET | `/api/anime/:id` | Full detail page payload in one response |
+| GET | `/api/anime/:id/episodes?provider=...` | Episode list for one provider |
+| GET | `/api/anime/:id/episodes/:ep/streams?provider=...` | Stream sources from one provider |
+| GET | `/api/proxy/hls` | Rewrites an upstream HLS playlist through this API |
+| GET | `/api/proxy/subtitle` | Fetches SRT/VTT and returns WEBVTT |
+| GET | `/api/proxy/segment` | Passes HLS segments, keys and init maps through raw |
+| GET | `/api/proxy/video` | Range-aware MP4 proxy |
+
+List responses use `{ data, pagination }`; detail, episodes and streams use
+`{ data }`; errors use `{ error: { code, message } }`. See `/docs` for the
+interactive reference and `/openapi.json` for the OpenAPI document. `/health`
+returns `{ "status": "ok" }` for container health checks.
+
+Examples:
 
 ```sh
-curl "http://localhost:8787/api/home?perPage=24"
-curl "http://localhost:8787/api/trending?page=1&perPage=21&season=FALL&year=2026"
-curl "http://localhost:8787/api/search?q=frieren&genres=Adventure,Fantasy&sort=SCORE_DESC"
+curl "http://localhost:3000/api/home?perPage=24"
+curl "http://localhost:3000/api/trending?page=1&perPage=21&season=FALL&year=2026"
+curl "http://localhost:3000/api/search?q=frieren&genres=Adventure,Fantasy&sort=SCORE_DESC"
+curl "http://localhost:3000/api/anime/154587"
+curl "http://localhost:3000/api/anime/154587/episodes?provider=anikoto"
+curl "http://localhost:3000/api/anime/154587/episodes?provider=megaplay"
+curl "http://localhost:3000/api/anime/154587/episodes?provider=desidub"
+curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provider=anikoto"
+curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provider=megaplay"
+curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provider=desidub"
 ```
 
-List responses use `{ data, pagination }`; errors use
-`{ error: { code, message } }`. See `/docs` for the interactive reference and
-`/openapi.json` for the OpenAPI document.
+## Development
 
-The home feed makes one aliased AniList GraphQL request for all five shelves.
-Unset filters are omitted from GraphQL variables because AniList treats explicit
-`null` as a filter.
+```sh
+bun install
+bun run dev        # Bun --watch on src/server.ts, http://localhost:3000
+bun test           # tests in tests/
+bun run typecheck
+bun run start      # runs src/server.ts directly
+```
 
-Architecture and the full decision log are in [AGENTS.md](./AGENTS.md).
+Copy `.env.example` to `.env` and set `CF_API_TOKEN` to enable Cloudflare KV.
+Bun loads `.env` for local runs; Docker Compose passes the same file to the
+container.
+
+## Docker
+
+```sh
+docker build -t anveshna-server:latest .
+docker compose up -d
+```
+
+Or build and run the image directly:
+
+```sh
+docker build -t anveshna-server .
+docker run --rm -p 3000:3000 \
+  -e PUBLIC_BASE_URL=http://localhost:3000 \
+  anveshna-server
+```
+
+For the API image published to GHCR, set `ANVESHNA_IMAGE` and use Compose:
+
+```sh
+ANVESHNA_IMAGE=ghcr.io/OWNER/REPOSITORY:TAG docker compose up -d
+```
+
+### GitHub CI/CD to an Oracle VM
+
+The workflow at `.github/workflows/ci-cd.yml` runs tests and builds/pushes the
+`linux/amd64` image to GHCR in parallel, then deploys the commit-tagged image
+over SSH from the `main` branch. It copies only `docker-compose.yml`; keep the
+VM's `.env` on the VM and configure it separately.
+
+Configure these repository secrets:
+
+| Secret | Purpose |
+| --- | --- |
+| `ORACLE_VM_HOST` | VM public hostname or IP |
+| `ORACLE_VM_USER` | SSH user with Docker access |
+| `ORACLE_VM_SSH_KEY` | Private deploy key; add its public key to the VM |
+| `ORACLE_VM_KNOWN_HOSTS` | Pinned `known_hosts` entry for the VM |
+
+Set repository variable `ORACLE_VM_DEPLOY_DIR` to a writable VM directory
+(for example `/opt/anveshna-server`). Install Docker Engine and the Compose
+plugin on the VM, create this directory, and place a configured `.env` there
+before the first deployment. Ensure the GHCR package grants this repository's
+workflow permission to pull it.
+
+Environment variables:
+
+| Name | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP port inside the container |
+| `HOST` | `0.0.0.0` | Bind address |
+| `PUBLIC_BASE_URL` | request origin | Public URL used when building HLS/subtitle/video proxy URLs |
+| `FLARESOLVERR_URL` | empty | Optional FlareSolverr endpoint for DesiDub |
+| `CF_ACCOUNT_ID` | — | Cloudflare account ID for KV |
+| `CF_KV_NAMESPACE_ID` | — | KV namespace ID |
+| `CF_API_TOKEN` | empty | Cloudflare API token with KV read/write permissions |
+| `CF_API_URL` | Cloudflare API v4 | Optional Cloudflare API base URL |
+| `CACHE_TTL_HOME` | `300` | Home response cache TTL (seconds) |
+| `CACHE_TTL_TRENDING` | `600` | Trending response cache TTL (seconds) |
+| `CACHE_TTL_SEARCH` | `60` | Search response cache TTL (seconds) |
+| `CACHE_TTL_DETAIL` | `21600` | Detail response cache TTL (seconds) |
+| `CACHE_TTL_MAPPING` | `86400` | Provider mapping cache (seconds) |
+| `CACHE_TTL_EPISODES` | `3600` | Episode list cache (seconds) |
+| `CACHE_TTL_STREAM` | `300` | Resolved stream cache (seconds) |
+| `MAL_SCRAPE_DELAY_MS` | `700` | Delay between MAL requests |
+
+Episode and stream requests accept `provider=anikoto`, `provider=megaplay`, or
+`provider=desidub`. Request each independently (and in parallel from the client)
+to avoid waiting on slower providers; `provider=all` remains available when a
+combined result is needed.
+
+### DesiDub and Cloudflare
+
+DesiDub is behind Cloudflare's managed challenge. Without a solver, DesiDub is
+reported as unavailable and the rest of the response still works. To enable it,
+set `FLARESOLVERR_URL=http://flaresolverr:8191` in `.env`, then run the
+optional FlareSolverr profile:
+
+```sh
+docker compose --profile desidub up -d
+```
+
+FlareSolverr includes Chromium, so it is a separate container. The API image
+itself stays small.
+
+## How it fits together
+
+```
+routes -> controllers -> services -> AniList / Anikoto / MegaPlay / DesiDub / MAL
+                |             |
+              mappers      providers + proxy
+                |
+             schemas
+```
+
+- `/api/home`, `/api/trending` and `/api/search` keep the original page contract.
+- `/api/anime/:id` requests AniList relations, characters/voice actors,
+  recommendations, tags, studios, external links, rankings, trailer and next
+  airing data, then adds the MAL score and picture gallery.
+- `/api/anime/:id/episodes?provider=...` loads one provider per request and
+  combines its episode data with AniList titles and thumbnails. Server counts
+  are opt-in with `probe=true`.
+- `/api/anime/:id/episodes/:ep/streams?provider=...` resolves one provider per
+  request and returns its successful sources plus per-server failures.
+- The HLS proxy rewrites variants, audio renditions and subtitles through this
+  API, while segments, keys and init maps use a separate binary pass-through
+  route. This keeps the browser from hitting CORS/Referer issues without
+  corrupting binary resources.
+- The proxy routes reject non-HTTP schemes and obvious private-network targets.
+
+Detailed architecture notes and the decision log are in
+[AGENTS.md](./AGENTS.md).

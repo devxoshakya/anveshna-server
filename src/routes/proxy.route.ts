@@ -106,6 +106,67 @@ proxyRoutes.get(
 );
 
 proxyRoutes.get(
+  "/segment",
+  describeRoute({
+    tags: ["Proxy"],
+    summary: "Proxy an HLS segment, key or init map",
+    description:
+      "Passes binary HLS resources through untouched. This is separate from the playlist proxy because rewriting a .ts/.m4s segment or encryption key as an m3u8 would corrupt it.",
+    responses: {
+      200: { description: "Binary segment or key" },
+      206: { description: "Partial binary segment" },
+      400: {
+        description: "Invalid URL",
+        content: { "application/json": { schema: resolver(ErrorSchema) } },
+      },
+      502: {
+        description: "Upstream fetch failed",
+        content: { "application/json": { schema: resolver(ErrorSchema) } },
+      },
+    },
+  }),
+  validateQuery(proxyVideoQuerySchema),
+  async (c) => {
+    const { url, ref } = c.req.valid("query");
+    try {
+      const upstream = await fetchVideo(url, c.req.header("range"), ref);
+      const headers = new Headers();
+      for (const name of [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+        "etag",
+        "last-modified",
+      ]) {
+        const value = upstream.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+      headers.set(
+        "Cache-Control",
+        upstream.headers.get("cache-control") ?? "public, max-age=300",
+      );
+      headers.set("Access-Control-Allow-Origin", "*");
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers,
+      });
+    } catch (error) {
+      return c.json(
+        {
+          error: {
+            code: "UPSTREAM_ERROR",
+            message:
+              error instanceof Error ? error.message : "Segment fetch failed",
+          },
+        },
+        502,
+      );
+    }
+  },
+);
+
+proxyRoutes.get(
   "/video",
   describeRoute({
     tags: ["Proxy"],
@@ -127,9 +188,9 @@ proxyRoutes.get(
   }),
   validateQuery(proxyVideoQuerySchema),
   async (c) => {
-    const { url } = c.req.valid("query");
+    const { url, ref } = c.req.valid("query");
     try {
-      const upstream = await fetchVideo(url, c.req.header("range"));
+      const upstream = await fetchVideo(url, c.req.header("range"), ref);
       const headers = new Headers();
       for (const name of [
         "content-type",

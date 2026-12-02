@@ -112,15 +112,40 @@ export const episodeParamSchema = z.object({
     .describe("Episode number. Decimals are allowed for specials."),
 });
 
+export const providerFilterSchema = z.enum([
+  "anikoto",
+  "megaplay",
+  "desidub",
+  "all",
+]);
+
+const probeParam = z
+  .enum(["true", "false"])
+  .default("false")
+  .transform((value) => value === "true")
+  .describe(
+    "Probe server lists for the selected provider. Defaults to false so episode lists stay fast; set true when server counts are needed.",
+  );
+
+export const episodeQuerySchema = z.object({
+  provider: providerFilterSchema
+    .default("anikoto")
+    .describe(
+      "Provider to fetch. Defaults to anikoto for the fastest response; pass all to aggregate every provider.",
+    ),
+  probe: probeParam,
+});
+
 export const streamQuerySchema = z.object({
   type: z
     .enum(["sub", "dub", "raw", "all"])
     .default("sub")
     .describe("Audio track type. Defaults to sub."),
-  provider: z
-    .enum(["anikoto", "megaplay", "desidub", "all"])
-    .default("all")
-    .describe("Provider filter. Defaults to all three providers."),
+  provider: providerFilterSchema
+    .default("anikoto")
+    .describe(
+      "Provider to resolve. Defaults to anikoto for the fastest response; pass all to aggregate every provider.",
+    ),
 });
 
 export const proxyQuerySchema = z.object({
@@ -134,10 +159,17 @@ export const proxyQuerySchema = z.object({
 
 export const proxyVideoQuerySchema = z.object({
   url: z.string().url().describe("Absolute upstream video URL."),
+  ref: z
+    .string()
+    .url()
+    .optional()
+    .describe("Optional upstream Referer."),
 });
 
 export type HomeQuery = z.infer<typeof homeQuerySchema>;
 export type TrendingQuery = z.infer<typeof trendingQuerySchema>;
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
+export type EpisodeQuery = z.infer<typeof episodeQuerySchema>;
 export type StreamQuery = z.infer<typeof streamQuerySchema>;
 export type EpisodeParams = z.infer<typeof episodeParamSchema>;
+export type ProviderFilter = z.infer<typeof providerFilterSchema>;

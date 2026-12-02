@@ -36,7 +36,7 @@ searchRoutes.get(
   async (c) => {
     c.header(
       "Cache-Control",
-      "public, max-age=60, s-maxage=60, stale-while-revalidate=120",
+      "public, max-age=60, s-maxage=60",
     );
     return c.json(await searchAnime(c.req.valid("query")));
   },

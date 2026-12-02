@@ -1,0 +1,33 @@
+services:
+  api:
+    image: ${ANVESHNA_IMAGE:-anveshna-server:latest}
+    pull_policy: never
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${PORT:-3000}:${PORT:-3000}"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Optional Cloudflare challenge solver for DesiDub. This container is large
+  # (Chromium); the API image itself stays small because FlareSolverr is a
+  # separate service. Start it with:
+  #   docker compose --profile desidub up -d
+  # after setting FLARESOLVERR_URL=http://flaresolverr:8191 in .env.
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    profiles: ["desidub"]
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: info
+      TZ: UTC

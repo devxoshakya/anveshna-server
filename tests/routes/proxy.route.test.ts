@@ -9,7 +9,7 @@ afterEach(() => {
 
 describe("HLS proxy", () => {
   test("fetches, rewrites and serves a playlist", async () => {
-    globalThis.fetch = (async (input, init) => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe("https://cdn.example/master.m3u8");
       expect((init?.headers as Record<string, string>).Referer).toBe(
         "https://ref.example/",
@@ -22,7 +22,7 @@ describe("HLS proxy", () => {
         ].join("\n"),
         { status: 200 },
       );
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const response = await app.request(
       "https://api.example/api/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fmaster.m3u8&ref=https%3A%2F%2Fref.example%2F",
@@ -40,7 +40,7 @@ describe("HLS proxy", () => {
 
   test("returns 502 when the upstream playlist fails", async () => {
     globalThis.fetch = (async () =>
-      new Response("nope", { status: 500 })) as typeof fetch;
+      new Response("nope", { status: 500 })) as unknown as typeof fetch;
 
     const response = await app.request(
       "https://api.example/api/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fmaster.m3u8",
@@ -62,7 +62,7 @@ describe("subtitle proxy", () => {
     globalThis.fetch = (async () =>
       new Response("1\n00:00:01,000 --> 00:00:03,000\nHello", {
         status: 200,
-      })) as typeof fetch;
+      })) as unknown as typeof fetch;
 
     const response = await app.request(
       "https://api.example/api/proxy/subtitle?url=https%3A%2F%2Fcdn.example%2Fen.srt",
@@ -76,10 +76,37 @@ describe("subtitle proxy", () => {
   });
 });
 
+describe("segment proxy", () => {
+  test("passes binary segments through without playlist rewriting", async () => {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>).Referer).toBe(
+        "https://ref.example/",
+      );
+      return new Response(new Uint8Array([0x47, 0x40, 0x11]), {
+        status: 200,
+        headers: { "content-type": "video/mp2t" },
+      });
+    }) as unknown as typeof fetch;
+
+    const response = await app.request(
+      "https://api.example/api/proxy/segment?url=https%3A%2F%2Fcdn.example%2F1.ts&ref=https%3A%2F%2Fref.example%2F",
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("video/mp2t");
+    expect(response.headers.get("cache-control")).toContain("max-age=300");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(
+      new Uint8Array([0x47, 0x40, 0x11]),
+    );
+  });
+});
+
 describe("video proxy", () => {
   test("passes through range status and headers", async () => {
-    globalThis.fetch = (async (_input, init) => {
-      expect((init?.headers as Record<string, string>).Range).toBe("bytes=0-2");
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers.Range).toBe("bytes=0-2");
+      expect(headers.Referer).toBe("https://ref.example/");
       return new Response(new Uint8Array([1, 2, 3]), {
         status: 206,
         headers: {
@@ -88,10 +115,10 @@ describe("video proxy", () => {
           "accept-ranges": "bytes",
         },
       });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const response = await app.request(
-      "https://api.example/api/proxy/video?url=https%3A%2F%2Fcdn.example%2Fa.mp4",
+      "https://api.example/api/proxy/video?url=https%3A%2F%2Fcdn.example%2Fa.mp4&ref=https%3A%2F%2Fref.example%2F",
       { headers: { Range: "bytes=0-2" } },
     );
 

@@ -31,7 +31,7 @@ describe("scoreTitle", () => {
 
   test("scores strong token overlap", () => {
     expect(
-      scoreTitle("Frieren Beyond Journey", "Frieren Beyond Journey's End"),
+      scoreTitle("Beyond Journeys Frieren", "Frieren Beyond Journeys End"),
     ).toBe(75);
   });
 

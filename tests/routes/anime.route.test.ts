@@ -13,7 +13,7 @@ function stubMedia(media: unknown, status = 200) {
     new Response(JSON.stringify({ data: { Media: media } }), {
       status,
       headers: { "content-type": "application/json" },
-    })) as typeof fetch;
+    })) as unknown as typeof fetch;
 }
 
 describe("GET /api/anime/:id", () => {
@@ -54,7 +54,7 @@ describe("GET /api/anime/:id", () => {
       new Response(JSON.stringify({ errors: [{ message: "upstream down" }] }), {
         status: 500,
         headers: { "content-type": "application/json" },
-      })) as typeof fetch;
+      })) as unknown as typeof fetch;
 
     const response = await app.request("/api/anime/154587");
     expect(response.status).toBe(502);
@@ -90,6 +90,33 @@ describe("anime episode routes", () => {
   test("rejects an invalid stream type", async () => {
     const response = await app.request(
       "/api/anime/154587/episodes/1/streams?type=commentary",
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  test("rejects an invalid episode provider", async () => {
+    const response = await app.request(
+      "/api/anime/154587/episodes?provider=animeheaven",
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  test("rejects an invalid probe flag", async () => {
+    const response = await app.request(
+      "/api/anime/154587/episodes?probe=maybe",
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  test("rejects an invalid stream provider", async () => {
+    const response = await app.request(
+      "/api/anime/154587/episodes/1/streams?provider=animeheaven",
     );
     expect(response.status).toBe(400);
     const body = (await response.json()) as { error: { code: string } };

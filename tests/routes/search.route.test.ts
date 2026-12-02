@@ -10,14 +10,14 @@ afterEach(() => {
 
 function stubPage() {
   let variables: Record<string, unknown> | null = null;
-  globalThis.fetch = (async (_input, init) => {
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     variables = (JSON.parse(String(init?.body)) as { variables: Record<string, unknown> })
       .variables;
     return new Response(JSON.stringify({ data: { Page: homeFeed.popular } }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   return () => variables;
 }
 

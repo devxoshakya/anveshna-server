@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   animeIdParamSchema,
   episodeParamSchema,
+  episodeQuerySchema,
   homeQuerySchema,
   proxyQuerySchema,
   searchQuerySchema,
@@ -20,8 +21,18 @@ describe("query schemas", () => {
     });
     expect(streamQuerySchema.parse({})).toEqual({
       type: "sub",
-      provider: "all",
+      provider: "anikoto",
     });
+    expect(episodeQuerySchema.parse({})).toEqual({
+      provider: "anikoto",
+      probe: false,
+    });
+    expect(episodeQuerySchema.parse({ provider: "all", probe: "true" })).toEqual(
+      {
+        provider: "all",
+        probe: true,
+      },
+    );
   });
 
   test("coerces numeric query and path parameters", () => {
@@ -42,6 +53,10 @@ describe("query schemas", () => {
     expect(streamQuerySchema.safeParse({ type: "commentary" }).success).toBe(
       false,
     );
+    expect(
+      episodeQuerySchema.safeParse({ provider: "animeheaven" }).success,
+    ).toBe(false);
+    expect(episodeQuerySchema.safeParse({ probe: "maybe" }).success).toBe(false);
     expect(episodeParamSchema.safeParse({ id: "0", ep: "1" }).success).toBe(
       false,
     );

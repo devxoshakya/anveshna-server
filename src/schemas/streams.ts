@@ -61,6 +61,7 @@ export const ProviderResultSchema = z.object({
 
 export const StreamResponseSchema = z.object({
   data: z.object({
+    provider: z.enum(["anikoto", "megaplay", "desidub", "all"]),
     anime: AnimeSummarySchema,
     episode: z.number(),
     type: StreamTypeSchema,

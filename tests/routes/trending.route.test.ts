@@ -13,14 +13,14 @@ describe("GET /api/trending", () => {
   test("uses the current UTC season by default", async () => {
     let variables: Record<string, unknown> | null = null;
 
-    globalThis.fetch = (async (_input, init) => {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       variables = (JSON.parse(String(init?.body)) as { variables: Record<string, unknown> })
         .variables;
       return new Response(JSON.stringify({ data: { Page: homeFeed.popular } }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const now = currentSeason();
     const response = await app.request("/api/trending");
@@ -44,14 +44,14 @@ describe("GET /api/trending", () => {
   test("honors explicit season and year", async () => {
     let variables: Record<string, unknown> | null = null;
 
-    globalThis.fetch = (async (_input, init) => {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       variables = (JSON.parse(String(init?.body)) as { variables: Record<string, unknown> })
         .variables;
       return new Response(JSON.stringify({ data: { Page: homeFeed.popular } }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const response = await app.request("/api/trending?season=WINTER&year=2020");
     expect(response.status).toBe(200);

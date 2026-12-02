@@ -114,6 +114,6 @@ describe("browse controller", () => {
       },
     );
 
-    expect(received?.genres).toBeNull();
+    expect((received as Record<string, unknown> | null)?.genres).toBeNull();
   });
 });

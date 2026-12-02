@@ -108,7 +108,7 @@ export async function getSiteIds(
   };
 
   await enrich(result, source);
-  cacheSet(cacheKey, result, "mapping");
+  if (result.title !== "Unknown") cacheSet(cacheKey, result, "mapping");
   return result;
 }
 

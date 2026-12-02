@@ -43,6 +43,8 @@ export const EpisodeSummarySchema = z.object({
 
 export const EpisodeListResponseSchema = z.object({
   data: z.object({
+    provider: z.enum(["anikoto", "megaplay", "desidub", "all"]),
+    probed: z.boolean(),
     anime: AnimeSummarySchema,
     episodes: z.array(EpisodeSchema),
     summary: EpisodeSummarySchema,

@@ -13,6 +13,10 @@ describe("app wiring", () => {
     expect(spec.paths["/api/home"]).toBeDefined();
     expect(spec.paths["/api/trending"]).toBeDefined();
     expect(spec.paths["/api/search"]).toBeDefined();
+    expect(spec.paths["/api/proxy/hls"]).toBeDefined();
+    expect(spec.paths["/api/proxy/subtitle"]).toBeDefined();
+    expect(spec.paths["/api/proxy/segment"]).toBeDefined();
+    expect(spec.paths["/api/proxy/video"]).toBeDefined();
   });
 
   test("serves the Scalar docs page", async () => {

@@ -40,6 +40,6 @@ describe("home controller", () => {
       },
     );
 
-    expect(received).toEqual({ page: 3, perPage: 10 });
+    expect(received!).toEqual({ page: 3, perPage: 10 });
   });
 });

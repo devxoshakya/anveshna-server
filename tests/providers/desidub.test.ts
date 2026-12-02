@@ -76,7 +76,7 @@ describe("extractSubtitlesFromText", () => {
 describe("Abyss helpers", () => {
   test("decodes a base64url abyss source", () => {
     const source = {
-      type: "abyss",
+      type: "abyss" as const,
       embedUrl: "https://abyss.example/embed",
       md5Id: 1,
       resId: 2,

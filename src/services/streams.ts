@@ -1,3 +1,4 @@
+import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
 import { mapAnimeSummary } from "../mappers/detail";
 import {
   getAnikotoEmbedUrl,
@@ -165,20 +166,20 @@ function desidubSource(
       ? proxyHlsUrl(baseUrl, stream.m3u8, referer)
       : null,
     mp4: stream.mp4 ?? null,
-    mp4ProxyUrl: stream.mp4 ? proxyVideoUrl(baseUrl, stream.mp4) : null,
+    mp4ProxyUrl: stream.mp4 ? proxyVideoUrl(baseUrl, stream.mp4, referer) : null,
     referer,
     subtitles: subtitlesFor(baseUrl, referer, stream.subtitles),
     audioTracks: (stream.audioTracks ?? []).map((track) => ({
       lang: track.lang,
       name: track.name,
       url: track.url,
-      proxyUrl: proxyVideoUrl(baseUrl, track.url),
+      proxyUrl: proxyHlsUrl(baseUrl, track.url, referer),
       default: Boolean(track.default),
     })),
     qualities: (stream.qualities ?? []).map((quality) => ({
       label: quality.label,
       url: quality.url,
-      proxyUrl: proxyVideoUrl(baseUrl, quality.url),
+      proxyUrl: proxyHlsUrl(baseUrl, quality.url, referer),
       bandwidth: quality.bandwidth ?? null,
       resolution: quality.resolution ?? null,
     })),
@@ -406,7 +407,7 @@ async function resolveDesidub(
 }
 
 async function resolveMegaplay(
-  siteIds: SiteIds | null,
+  malId: number | null,
   anilistId: number,
   episode: number,
   options: StreamOptions,
@@ -428,7 +429,7 @@ async function resolveMegaplay(
     types.map(async (type) => {
       try {
         const stream = await deps.getMegaPlayStream(
-          siteIds?.malId ?? null,
+          malId,
           anilistId,
           episode,
           type,
@@ -478,12 +479,43 @@ export async function getEpisodeStreams(
   options: StreamOptions,
   deps: StreamDeps = defaultDeps,
 ): Promise<StreamResponse["data"]> {
+  return responseCache.getOrSet(
+    cacheKey(`streams:${anilistId}:${episode}`, {
+      type: options.type,
+      provider: options.provider,
+      baseUrl: options.baseUrl,
+    }),
+    CACHE_TTL.streams,
+    () => loadEpisodeStreams(anilistId, episode, options, deps),
+  );
+}
+
+async function loadEpisodeStreams(
+  anilistId: number,
+  episode: number,
+  options: StreamOptions,
+  deps: StreamDeps,
+): Promise<StreamResponse["data"]> {
   const media = await deps.fetchMediaBasic(anilistId);
-  const siteIds = await deps.getSiteIds(anilistId).catch(() => null);
   const requested: ProviderName[] =
     options.provider === "all"
       ? ["anikoto", "megaplay", "desidub"]
       : [options.provider];
+
+  // MegaPlay only needs idMal, which the AniList media payload already has.
+  // Skipping getSiteIds for MegaPlay avoids an extra AniList request and all
+  // title-based provider searches.
+  const needsSiteIds = requested.some((provider) => provider !== "megaplay");
+  const siteIds = needsSiteIds
+    ? await deps
+        .getSiteIds(
+          anilistId,
+          options.provider === "all"
+            ? undefined
+            : (options.provider as ProviderName),
+        )
+        .catch(() => null)
+    : null;
 
   const resolutions = await Promise.all(
     requested.map((provider) => {
@@ -493,7 +525,13 @@ export async function getEpisodeStreams(
       if (provider === "desidub") {
         return resolveDesidub(siteIds, episode, options, deps);
       }
-      return resolveMegaplay(siteIds, anilistId, episode, options, deps);
+      return resolveMegaplay(
+        media.idMal ?? siteIds?.malId ?? null,
+        anilistId,
+        episode,
+        options,
+        deps,
+      );
     }),
   );
 
@@ -506,6 +544,7 @@ export async function getEpisodeStreams(
   }));
 
   return {
+    provider: options.provider,
     anime: mapAnimeSummary(media),
     episode,
     type: options.type,

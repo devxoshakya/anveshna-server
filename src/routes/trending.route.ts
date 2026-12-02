@@ -36,7 +36,7 @@ trendingRoutes.get(
   async (c) => {
     c.header(
       "Cache-Control",
-      "public, max-age=600, s-maxage=600, stale-while-revalidate=1200",
+      "public, max-age=600, s-maxage=600",
     );
     return c.json(await getTrending(c.req.valid("query")));
   },

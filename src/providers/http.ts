@@ -2,7 +2,7 @@ import axios, { AxiosInstance } from 'axios';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-const FLARESOLVERR_URL = process.env.FLARESOLVERR_URL || '';
+const FLARESOLVERR_URL = (process.env.FLARESOLVERR_URL || '').replace(/\/+$/, '');
 
 // Cache CF clearance cookies per domain for 25 minutes
 const cfCache = new Map<string, { cookies: string; userAgent: string; expiresAt: number }>();

@@ -26,7 +26,7 @@ function deps(overrides: Partial<EpisodeDeps> = {}): EpisodeDeps {
 
 describe("getAnimeEpisodes", () => {
   test("merges provider episodes with AniList titles and counts", async () => {
-    const result = await getAnimeEpisodes(154587, {}, deps());
+    const result = await getAnimeEpisodes(154587, { provider: "all", probe: true }, deps());
 
     expect(result.anime.title.romaji).toBe("Sousou no Frieren");
     expect(result.episodes).toHaveLength(28);
@@ -56,7 +56,7 @@ describe("getAnimeEpisodes", () => {
   });
 
   test("marks only the providers that list an episode as available", async () => {
-    const result = await getAnimeEpisodes(154587, {}, deps());
+    const result = await getAnimeEpisodes(154587, { provider: "all", probe: true }, deps());
     const third = result.episodes[2];
 
     expect(third.providers.anikoto.available).toBe(false);
@@ -67,7 +67,7 @@ describe("getAnimeEpisodes", () => {
   });
 
   test("summarizes episode availability, not raw server counts", async () => {
-    const result = await getAnimeEpisodes(154587, {}, deps());
+    const result = await getAnimeEpisodes(154587, { provider: "all", probe: true }, deps());
 
     expect(result.summary).toEqual({
       totalEpisodes: 28,
@@ -78,7 +78,7 @@ describe("getAnimeEpisodes", () => {
   });
 
   test("skips provider probes when probe is false", async () => {
-    const result = await getAnimeEpisodes(154587, { probe: false }, deps());
+    const result = await getAnimeEpisodes(154587, { provider: "all", probe: false }, deps());
 
     expect(result.episodes[0].providers.anikoto.servers).toBeNull();
     expect(result.episodes[0].providers.desidub.servers).toBeNull();
@@ -95,7 +95,7 @@ describe("getAnimeEpisodes", () => {
 
     const result = await getAnimeEpisodes(
       154587,
-      {},
+      { provider: "all", probe: true },
       deps({ getAnikotoEpisodes: async () => longList }),
     );
 
@@ -103,10 +103,36 @@ describe("getAnimeEpisodes", () => {
     expect(result.episodes[50].providers.anikoto.servers).toBeNull();
   });
 
+  test("lists planned episodes but only marks aired ones as MegaPlay-available", async () => {
+    const result = await getAnimeEpisodes(
+      154587,
+      { provider: "all", probe: false },
+      deps({
+        fetchMediaBasic: async () => ({
+          ...basicMedia,
+          status: "RELEASING",
+          episodes: 12,
+          nextAiringEpisode: {
+            episode: 6,
+            airingAt: 1,
+            timeUntilAiring: 1,
+          },
+        }),
+      }),
+    );
+
+    expect(result.episodes).toHaveLength(12);
+    expect(result.episodes[4].providers.megaplay.available).toBe(true);
+    expect(result.episodes[5].providers.megaplay.available).toBe(false);
+    expect(result.episodes[5].providers.megaplay.episodeId).toBeNull();
+    expect(result.summary.megaplay).toEqual({ sub: 5, dub: 5, raw: 0 });
+    expect(result.summary.totalEpisodes).toBe(12);
+  });
+
   test("still returns MegaPlay episodes when no provider slug resolves", async () => {
     const result = await getAnimeEpisodes(
       154587,
-      {},
+      { provider: "all", probe: true },
       deps({ getSiteIds: async () => null }),
     );
 
@@ -114,5 +140,123 @@ describe("getAnimeEpisodes", () => {
     expect(result.episodes[0].providers.anikoto.available).toBe(false);
     expect(result.episodes[0].providers.desidub.available).toBe(false);
     expect(result.episodes[0].providers.megaplay.available).toBe(true);
+  });
+
+  test("defaults to Anikoto and skips probes and other providers", async () => {
+    let desidubEpisodesCalled = false;
+    let anikotoProbes = 0;
+    let mappingSource: string | undefined;
+
+    const result = await getAnimeEpisodes(
+      154587,
+      {},
+      deps({
+        getSiteIds: async (_id, source) => {
+          mappingSource = source;
+          return siteIds;
+        },
+        getDesidubEpisodes: async () => {
+          desidubEpisodesCalled = true;
+          return desidubEpisodes;
+        },
+        getAnikotoServers: async () => {
+          anikotoProbes += 1;
+          return anikotoServers;
+        },
+      }),
+    );
+
+    expect(result.provider).toBe("anikoto");
+    expect(result.probed).toBe(false);
+    expect(mappingSource).toBe("anikoto");
+    expect(desidubEpisodesCalled).toBe(false);
+    expect(anikotoProbes).toBe(0);
+    expect(result.episodes[0].providers.anikoto.available).toBe(true);
+    expect(result.episodes[0].providers.anikoto.servers).toBeNull();
+    expect(result.episodes[0].providers.desidub.available).toBe(false);
+    expect(result.episodes[0].providers.megaplay.available).toBe(false);
+    expect(result.episodes[0].titles.desidub).toBeNull();
+    expect(result.summary.desidub).toEqual({ sub: 0, dub: 0, raw: 0 });
+  });
+
+  test("uses AniList IDs directly for a MegaPlay-only episode list", async () => {
+    let siteIdsCalled = false;
+    let providerEpisodesCalled = false;
+    let probesCalled = false;
+
+    const result = await getAnimeEpisodes(
+      154587,
+      { provider: "megaplay" },
+      deps({
+        getSiteIds: async () => {
+          siteIdsCalled = true;
+          return siteIds;
+        },
+        getAnikotoEpisodes: async () => {
+          providerEpisodesCalled = true;
+          return anikotoEpisodes;
+        },
+        getDesidubEpisodes: async () => {
+          providerEpisodesCalled = true;
+          return desidubEpisodes;
+        },
+        getAnikotoServers: async () => {
+          probesCalled = true;
+          return anikotoServers;
+        },
+        getDesidubServers: async () => {
+          probesCalled = true;
+          return desidubServers;
+        },
+      }),
+    );
+
+    expect(siteIdsCalled).toBe(false);
+    expect(providerEpisodesCalled).toBe(false);
+    expect(probesCalled).toBe(false);
+    expect(result.provider).toBe("megaplay");
+    expect(result.probed).toBe(false);
+    expect(result.episodes).toHaveLength(28);
+    expect(result.episodes[0].providers.megaplay.available).toBe(true);
+    expect(result.episodes[0].providers.anikoto.available).toBe(false);
+    expect(result.summary.megaplay).toEqual({ sub: 28, dub: 28, raw: 0 });
+  });
+
+  test("maps and probes only the requested DesiDub provider", async () => {
+    let mappingSource: string | undefined;
+    let anikotoEpisodesCalled = false;
+    let anikotoProbes = 0;
+
+    const result = await getAnimeEpisodes(
+      154587,
+      { provider: "desidub", probe: true },
+      deps({
+        getSiteIds: async (_id, source) => {
+          mappingSource = source;
+          return { ...siteIds, siteIds: { desidub: siteIds.siteIds.desidub } };
+        },
+        getAnikotoEpisodes: async () => {
+          anikotoEpisodesCalled = true;
+          return anikotoEpisodes;
+        },
+        getAnikotoServers: async () => {
+          anikotoProbes += 1;
+          return anikotoServers;
+        },
+      }),
+    );
+
+    expect(mappingSource).toBe("desidub");
+    expect(anikotoEpisodesCalled).toBe(false);
+    expect(anikotoProbes).toBe(0);
+    expect(result.provider).toBe("desidub");
+    expect(result.probed).toBe(true);
+    expect(result.episodes[0].providers.desidub.servers).toEqual({
+      sub: 0,
+      dub: 2,
+      raw: 0,
+    });
+    expect(result.episodes[0].providers.anikoto.available).toBe(false);
+    expect(result.episodes[0].titles.anikoto).toBeNull();
   });
 });

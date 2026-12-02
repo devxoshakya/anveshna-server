@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  assertSafeProxyUrl,
   proxyHlsUrl,
+  proxySegmentUrl,
   proxySubtitleUrl,
   proxyVideoUrl,
   rewriteHlsPlaylist,
@@ -26,20 +28,68 @@ describe("proxy URL builders", () => {
     expect(proxyVideoUrl("https://api.example", "https://cdn.example/a.mp4")).toBe(
       "https://api.example/api/proxy/video?url=https%3A%2F%2Fcdn.example%2Fa.mp4",
     );
+
+    expect(
+      proxyVideoUrl(
+        "https://api.example",
+        "https://cdn.example/a.mp4",
+        "https://ref.example/",
+      ),
+    ).toBe(
+      "https://api.example/api/proxy/video?url=https%3A%2F%2Fcdn.example%2Fa.mp4&ref=https%3A%2F%2Fref.example%2F",
+    );
+
+    expect(
+      proxySegmentUrl(
+        "https://api.example",
+        "https://cdn.example/1.ts",
+        "https://ref.example/",
+      ),
+    ).toBe(
+      "https://api.example/api/proxy/segment?url=https%3A%2F%2Fcdn.example%2F1.ts&ref=https%3A%2F%2Fref.example%2F",
+    );
+  });
+});
+
+describe("assertSafeProxyUrl", () => {
+  test("accepts public http and https URLs", () => {
+    expect(assertSafeProxyUrl("https://cdn.example/a.m3u8").hostname).toBe(
+      "cdn.example",
+    );
+    expect(assertSafeProxyUrl("http://cdn.example/a.mp4").protocol).toBe(
+      "http:",
+    );
+  });
+
+  test("rejects non-http schemes and private hosts", () => {
+    expect(() => assertSafeProxyUrl("file:///etc/passwd")).toThrow(
+      "Only http and https",
+    );
+    expect(() => assertSafeProxyUrl("http://127.0.0.1/secret")).toThrow(
+      "Private network",
+    );
+    expect(() => assertSafeProxyUrl("http://localhost/secret")).toThrow(
+      "Private network",
+    );
+    expect(() => assertSafeProxyUrl("http://192.168.1.10/secret")).toThrow(
+      "Private network",
+    );
+    expect(() => assertSafeProxyUrl("http://[::1]/secret")).toThrow(
+      "Private network",
+    );
   });
 });
 
 describe("rewriteHlsPlaylist", () => {
-  test("rewrites relative variants, segments, keys and rendition URIs", () => {
+  test("routes variants, subtitles, keys and init maps to the right proxy", () => {
     const playlist = [
       "#EXTM3U",
       '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",DEFAULT=NO,URI="audio/en.m3u8"',
+      '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",URI="subs/en.vtt"',
       "#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"audio\"",
       "video/720p.m3u8",
-      "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"",
-      "#EXTINF:10,",
-      "segments/1.ts",
-      "#EXT-X-ENDLIST",
+      '#EXT-X-KEY:METHOD=AES-128,URI="key.bin"',
+      '#EXT-X-MAP:URI="init.mp4"',
     ].join("\n");
 
     const rewritten = rewriteHlsPlaylist(
@@ -53,15 +103,39 @@ describe("rewriteHlsPlaylist", () => {
       "https://api.example/api/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fpath%2Fvideo%2F720p.m3u8&ref=https%3A%2F%2Fref.example%2F",
     );
     expect(rewritten).toContain(
-      "https://api.example/api/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fpath%2Fsegments%2F1.ts&ref=https%3A%2F%2Fref.example%2F",
-    );
-    expect(rewritten).toContain(
       "URI=\"https://api.example/api/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fpath%2Faudio%2Fen.m3u8&ref=https%3A%2F%2Fref.example%2F\"",
     );
     expect(rewritten).toContain(
-      "URI=\"https://api.example/api/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fpath%2Fkey.bin&ref=https%3A%2F%2Fref.example%2F\"",
+      "URI=\"https://api.example/api/proxy/subtitle?url=https%3A%2F%2Fcdn.example%2Fpath%2Fsubs%2Fen.vtt&ref=https%3A%2F%2Fref.example%2F\"",
     );
-    expect(rewritten).not.toContain("segments/1.ts");
+    expect(rewritten).toContain(
+      "URI=\"https://api.example/api/proxy/segment?url=https%3A%2F%2Fcdn.example%2Fpath%2Fkey.bin&ref=https%3A%2F%2Fref.example%2F\"",
+    );
+    expect(rewritten).toContain(
+      "URI=\"https://api.example/api/proxy/segment?url=https%3A%2F%2Fcdn.example%2Fpath%2Finit.mp4&ref=https%3A%2F%2Fref.example%2F\"",
+    );
+  });
+
+  test("routes media-playlist segments through the binary proxy", () => {
+    const playlist = [
+      "#EXTM3U",
+      "#EXT-X-VERSION:3",
+      "#EXTINF:10,",
+      "segments/1.ts",
+      "#EXT-X-ENDLIST",
+    ].join("\n");
+
+    const rewritten = rewriteHlsPlaylist(
+      playlist,
+      "https://cdn.example/path/720p.m3u8",
+      "https://api.example",
+      "https://ref.example/",
+    );
+
+    expect(rewritten).toContain(
+      "https://api.example/api/proxy/segment?url=https%3A%2F%2Fcdn.example%2Fpath%2Fsegments%2F1.ts&ref=https%3A%2F%2Fref.example%2F",
+    );
+    expect(rewritten).not.toContain("/api/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fpath%2Fsegments");
   });
 
   test("marks the first audio rendition as default when none is", () => {

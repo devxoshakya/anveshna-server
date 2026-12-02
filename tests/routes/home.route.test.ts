@@ -12,13 +12,13 @@ describe("GET /api/home", () => {
   test("returns the five shelves and sets edge cache headers", async () => {
     let requestBody: Record<string, unknown> | null = null;
 
-    globalThis.fetch = (async (_input, init) => {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return new Response(JSON.stringify({ data: homeFeed }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const response = await app.request("/api/home?page=2&perPage=10");
     expect(response.status).toBe(200);
@@ -48,7 +48,7 @@ describe("GET /api/home", () => {
     globalThis.fetch = (async () => {
       called = true;
       return new Response("{}", { status: 200 });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const response = await app.request("/api/home?perPage=999");
     expect(response.status).toBe(400);

@@ -1,3 +1,4 @@
+import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
 import { mapAnimeSummary } from "../mappers/detail";
 import {
   getAnikotoEpisodes,
@@ -9,7 +10,7 @@ import {
   getDesidubServers,
   type DesidubEpisode,
 } from "../providers/desidub";
-import { getSiteIds } from "../providers/mapper";
+import { getSiteIds, type ProviderName } from "../providers/mapper";
 import type { EpisodeListResponse } from "../schemas/episodes";
 import { fetchMediaBasic, type AniListMediaBasic } from "./anilist";
 
@@ -17,6 +18,11 @@ type ProviderEpisode = {
   num: number;
   id: string;
   title: string;
+};
+
+export type EpisodeOptions = {
+  probe?: boolean;
+  provider?: ProviderName | "all";
 };
 
 export type EpisodeDeps = {
@@ -91,46 +97,64 @@ function emptyProbe(): ProbeResult {
   return { servers: null, dubGroups: [] };
 }
 
+function emptyAvailability() {
+  return {
+    available: false,
+    episodeId: null,
+    servers: null,
+    dubGroups: [] as string[],
+  };
+}
+
 async function probeServers(
   bucket: EpisodeBucket,
   deps: EpisodeDeps,
+  scope: { anikoto: boolean; desidub: boolean },
 ): Promise<{ anikoto: ProbeResult; desidub: ProbeResult }> {
   const [anikotoServers, desidubServers] = await Promise.all([
-    bucket.anikoto
+    scope.anikoto && bucket.anikoto
       ? deps.getAnikotoServers(bucket.anikoto.id).catch(() => [])
       : Promise.resolve([]),
-    bucket.desidub
+    scope.desidub && bucket.desidub
       ? deps.getDesidubServers(bucket.desidub.id).catch(() => [])
       : Promise.resolve([]),
   ]);
 
-  const anikoto: ProbeResult = bucket.anikoto
-    ? {
-        servers: {
-          sub: anikotoServers.filter((server) => server.type === "sub").length,
-          dub: anikotoServers.filter((server) => server.type === "dub").length,
-          raw: anikotoServers.filter((server) => server.type === "raw").length,
-        },
-        dubGroups: [],
-      }
-    : emptyProbe();
+  const anikoto: ProbeResult =
+    scope.anikoto && bucket.anikoto
+      ? {
+          servers: {
+            sub: anikotoServers.filter((server) => server.type === "sub")
+              .length,
+            dub: anikotoServers.filter((server) => server.type === "dub")
+              .length,
+            raw: anikotoServers.filter((server) => server.type === "raw")
+              .length,
+          },
+          dubGroups: [],
+        }
+      : emptyProbe();
 
-  const desidub: ProbeResult = bucket.desidub
-    ? {
-        servers: {
-          sub: desidubServers.filter((server) => server.type === "sub").length,
-          dub: desidubServers.filter((server) => server.type === "dub").length,
-          raw: desidubServers.filter((server) => server.type === "raw").length,
-        },
-        dubGroups: Array.from(
-          new Set(
-            desidubServers
-              .map((server) => server.dubGroup)
-              .filter((group): group is string => Boolean(group)),
+  const desidub: ProbeResult =
+    scope.desidub && bucket.desidub
+      ? {
+          servers: {
+            sub: desidubServers.filter((server) => server.type === "sub")
+              .length,
+            dub: desidubServers.filter((server) => server.type === "dub")
+              .length,
+            raw: desidubServers.filter((server) => server.type === "raw")
+              .length,
+          },
+          dubGroups: Array.from(
+            new Set(
+              desidubServers
+                .map((server) => server.dubGroup)
+                .filter((group): group is string => Boolean(group)),
+            ),
           ),
-        ),
-      }
-    : emptyProbe();
+        }
+      : emptyProbe();
 
   return { anikoto, desidub };
 }
@@ -147,19 +171,69 @@ function totalFrom(media: AniListMediaBasic, episodes: EpisodeBucket[]): number 
   return Math.max(media.episodes ?? 0, providerMax, airingMax);
 }
 
+/**
+ * AniList reports the planned episode count even while a show is airing. Only
+ * episodes that have actually aired can have a MegaPlay stream, so keep
+ * upcoming episodes in the list but do not claim they are available.
+ */
+function airedTotal(media: AniListMediaBasic): number {
+  const airingMax = media.nextAiringEpisode
+    ? Math.max(media.nextAiringEpisode.episode - 1, 0)
+    : null;
+
+  if (media.status === "NOT_YET_RELEASED") return 0;
+  if (media.status === "RELEASING" || media.status === "HIATUS") {
+    return airingMax ?? media.episodes ?? 0;
+  }
+  if (media.status === "FINISHED" || media.status === "CANCELLED") {
+    return media.episodes ?? airingMax ?? 0;
+  }
+
+  return airingMax ?? media.episodes ?? 0;
+}
+
 export async function getAnimeEpisodes(
   anilistId: number,
-  options: { probe?: boolean } = {},
+  options: EpisodeOptions = {},
   deps: EpisodeDeps = defaultDeps,
 ): Promise<EpisodeListResponse["data"]> {
+  const provider = options.provider ?? "anikoto";
+  const probe = options.probe ?? false;
+
+  return responseCache.getOrSet(
+    cacheKey(`episodes:${anilistId}`, { provider, probe }),
+    CACHE_TTL.episodes,
+    () => loadAnimeEpisodes(anilistId, provider, probe, deps),
+  );
+}
+
+async function loadAnimeEpisodes(
+  anilistId: number,
+  provider: ProviderName | "all",
+  probe: boolean,
+  deps: EpisodeDeps,
+): Promise<EpisodeListResponse["data"]> {
   const media = await deps.fetchMediaBasic(anilistId);
-  const siteIds = await deps.getSiteIds(anilistId);
+  const wantsAll = provider === "all";
+  const wantsAnikoto = wantsAll || provider === "anikoto";
+  const wantsMegaplay = wantsAll || provider === "megaplay";
+  const wantsDesidub = wantsAll || provider === "desidub";
+
+  // MegaPlay is AniList/MAL-ID native. Skip the title-based provider mapping
+  // entirely when it is the only provider requested.
+  const siteIds =
+    wantsAnikoto || wantsDesidub
+      ? await deps.getSiteIds(
+          anilistId,
+          wantsAll ? undefined : (provider as ProviderName),
+        )
+      : null;
 
   const [anikotoEpisodes, desidubEpisodes] = await Promise.all([
-    siteIds?.siteIds.anikoto
+    wantsAnikoto && siteIds?.siteIds.anikoto
       ? deps.getAnikotoEpisodes(siteIds.siteIds.anikoto).catch(() => [])
       : Promise.resolve([] as ProviderEpisode[]),
-    siteIds?.siteIds.desidub
+    wantsDesidub && siteIds?.siteIds.desidub
       ? deps.getDesidubEpisodes(siteIds.siteIds.desidub).catch(() => [])
       : Promise.resolve([] as ProviderEpisode[]),
   ]);
@@ -186,37 +260,49 @@ export async function getAnimeEpisodes(
 
   const knownTotal = totalFrom(media, [...buckets.values()]);
   const total = media.episodes ?? (knownTotal > 0 ? knownTotal : null);
+  const aired = airedTotal(media);
 
-  for (let number = 1; number <= (knownTotal || 0); number += 1) {
-    getBucket(number).megaplay = true;
+  if (wantsMegaplay) {
+    for (let number = 1; number <= (knownTotal || 0); number += 1) {
+      getBucket(number).megaplay = number <= aired;
+    }
   }
 
   const ordered = [...buckets.values()].sort((a, b) => a.number - b.number);
 
-  // Probing server lists is the expensive part: two provider requests per
-  // episode. Cache makes repeat calls cheap, but keep a hard ceiling so a
-  // 1000-episode show cannot turn one request into thousands of scrapes.
-  const shouldProbe = options.probe !== false;
+  // Probing server lists is the expensive part. Only probe the provider that
+  // was actually requested, and keep a hard ceiling so a 1000-episode show
+  // cannot turn one request into hundreds of scrapes.
+  const canProbe = wantsAnikoto || wantsDesidub;
+  const shouldProbe = probe && canProbe;
   const probeLength = shouldProbe ? Math.min(ordered.length, 50) : 0;
   const probes = await mapLimit(
     ordered.slice(0, probeLength),
     4,
-    (bucket) => probeServers(bucket, deps),
+    (bucket) =>
+      probeServers(bucket, deps, {
+        anikoto: wantsAnikoto,
+        desidub: wantsDesidub,
+      }),
   );
 
   const episodes = ordered.map((bucket, index) => {
-    const probe = probes[index];
-    const megaplayAvailable = bucket.megaplay;
+    const probeResult = probes[index];
+    const megaplayAvailable = wantsMegaplay && bucket.megaplay;
 
-    const anikotoProbe = probe?.anikoto ?? emptyProbe();
-    const desidubProbe = probe?.desidub ?? emptyProbe();
+    const anikotoProbe = wantsAnikoto
+      ? (probeResult?.anikoto ?? emptyProbe())
+      : emptyProbe();
+    const desidubProbe = wantsDesidub
+      ? (probeResult?.desidub ?? emptyProbe())
+      : emptyProbe();
 
     return {
       number: bucket.number,
       title: pickTitle(bucket),
       titles: {
-        anikoto: bucket.anikoto?.title ?? null,
-        desidub: bucket.desidub?.title ?? null,
+        anikoto: wantsAnikoto ? (bucket.anikoto?.title ?? null) : null,
+        desidub: wantsDesidub ? (bucket.desidub?.title ?? null) : null,
         megaplay: megaplayAvailable ? `Episode ${bucket.number}` : null,
       },
       thumbnail: bucket.streamingThumbnail,
@@ -225,26 +311,32 @@ export async function getAnimeEpisodes(
       filler: false,
       recap: false,
       providers: {
-        anikoto: {
-          available: Boolean(bucket.anikoto),
-          episodeId: bucket.anikoto?.id ?? null,
-          servers: anikotoProbe.servers,
-          dubGroups: anikotoProbe.dubGroups,
-        },
-        megaplay: {
-          available: megaplayAvailable,
-          episodeId: megaplayAvailable ? String(bucket.number) : null,
-          servers: megaplayAvailable
-            ? { sub: 1, dub: 1, raw: 0 }
-            : null,
-          dubGroups: [],
-        },
-        desidub: {
-          available: Boolean(bucket.desidub),
-          episodeId: bucket.desidub?.id ?? null,
-          servers: desidubProbe.servers,
-          dubGroups: desidubProbe.dubGroups,
-        },
+        anikoto: wantsAnikoto
+          ? {
+              available: Boolean(bucket.anikoto),
+              episodeId: bucket.anikoto?.id ?? null,
+              servers: anikotoProbe.servers,
+              dubGroups: anikotoProbe.dubGroups,
+            }
+          : emptyAvailability(),
+        megaplay: wantsMegaplay
+          ? {
+              available: megaplayAvailable,
+              episodeId: megaplayAvailable ? String(bucket.number) : null,
+              servers: megaplayAvailable
+                ? { sub: 1, dub: 1, raw: 0 }
+                : null,
+              dubGroups: [],
+            }
+          : emptyAvailability(),
+        desidub: wantsDesidub
+          ? {
+              available: Boolean(bucket.desidub),
+              episodeId: bucket.desidub?.id ?? null,
+              servers: desidubProbe.servers,
+              dubGroups: desidubProbe.dubGroups,
+            }
+          : emptyAvailability(),
       },
     };
   });
@@ -257,16 +349,18 @@ export async function getAnimeEpisodes(
   };
 
   for (const episode of episodes) {
-    for (const provider of ["anikoto", "megaplay", "desidub"] as const) {
-      const servers = episode.providers[provider].servers;
+    for (const providerName of ["anikoto", "megaplay", "desidub"] as const) {
+      const servers = episode.providers[providerName].servers;
       if (!servers) continue;
-      if (servers.sub > 0) summary[provider].sub += 1;
-      if (servers.dub > 0) summary[provider].dub += 1;
-      if (servers.raw > 0) summary[provider].raw += 1;
+      if (servers.sub > 0) summary[providerName].sub += 1;
+      if (servers.dub > 0) summary[providerName].dub += 1;
+      if (servers.raw > 0) summary[providerName].raw += 1;
     }
   }
 
   return {
+    provider,
+    probed: shouldProbe,
     anime: mapAnimeSummary(media),
     episodes,
     summary,

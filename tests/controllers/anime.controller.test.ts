@@ -12,6 +12,8 @@ import { basicMedia, detailMedia } from "../fixtures";
 const detail = mapMediaDetail(detailMedia, null);
 
 const episodes: EpisodeListResponse["data"] = {
+  provider: "all",
+  probed: true,
   anime: mapAnimeSummary(basicMedia),
   episodes: [],
   summary: {
@@ -23,6 +25,7 @@ const episodes: EpisodeListResponse["data"] = {
 };
 
 const streams: StreamResponse["data"] = {
+  provider: "anikoto",
   anime: mapAnimeSummary(basicMedia),
   episode: 1,
   type: "sub",
@@ -42,23 +45,38 @@ describe("anime controller", () => {
       },
     });
 
-    expect(received).toBe(154587);
+    expect(received!).toBe(154587);
     expect(body.data.id).toBe(154587);
     expect(body.data.mal).toBeNull();
   });
 
-  test("wraps the merged episode list in the data envelope", async () => {
-    let received: number | null = null;
+  test("forwards the episode provider and probe options", async () => {
+    let received:
+      | { id: number; provider: string; probe: boolean }
+      | null = null;
 
-    const body = await getAnimeEpisodesPage(154587, {
-      getAnimeEpisodes: async (id) => {
-        received = id;
-        return episodes;
+    const body = await getAnimeEpisodesPage(
+      154587,
+      { provider: "all", probe: true },
+      {
+        getAnimeEpisodes: async (id, options) => {
+          received = {
+            id,
+            provider: options?.provider ?? "anikoto",
+            probe: options?.probe ?? false,
+          };
+          return episodes;
+        },
       },
-    });
+    );
 
-    expect(received).toBe(154587);
+    expect(received!).toEqual({
+      id: 154587,
+      provider: "all",
+      probe: true,
+    });
     expect(body.data.summary.totalEpisodes).toBe(28);
+    expect(body.data.provider).toBe("all");
   });
 
   test("forwards stream params, query and base URL", async () => {
@@ -79,12 +97,16 @@ describe("anime controller", () => {
             provider: options.provider,
             baseUrl: options.baseUrl,
           };
-          return { ...streams, type: options.type };
+          return {
+            ...streams,
+            type: options.type,
+            provider: options.provider,
+          };
         },
       },
     );
 
-    expect(received).toEqual({
+    expect(received!).toEqual({
       id: 154587,
       ep: 1,
       type: "dub",

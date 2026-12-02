@@ -34,7 +34,7 @@ homeRoutes.get(
   async (c) => {
     c.header(
       "Cache-Control",
-      "public, max-age=300, s-maxage=300, stale-while-revalidate=600",
+      "public, max-age=300, s-maxage=300",
     );
     return c.json(await getHome(c.req.valid("query")));
   },

@@ -152,7 +152,13 @@ describe("getEpisodeStreams", () => {
     expect(result.sources[0].playbackMode).toBe("mp4");
     expect(result.sources[0].mp4).toBe("https://cdn.example/hindi.mp4");
     expect(result.sources[0].mp4ProxyUrl).toBe(
-      "https://api.example/api/proxy/video?url=https%3A%2F%2Fcdn.example%2Fhindi.mp4",
+      "https://api.example/api/proxy/video?url=https%3A%2F%2Fcdn.example%2Fhindi.mp4&ref=https%3A%2F%2Fdesidub.example%2F",
+    );
+    expect(result.sources[0].audioTracks[0].proxyUrl).toContain(
+      "https://api.example/api/proxy/hls?url=",
+    );
+    expect(result.sources[0].qualities[0].proxyUrl).toContain(
+      "https://api.example/api/proxy/hls?url=",
     );
   });
 
@@ -178,8 +184,49 @@ describe("getEpisodeStreams", () => {
       deps(),
     );
 
+    expect(result.provider).toBe("megaplay");
     expect(result.providers).toHaveLength(1);
     expect(result.sources).toHaveLength(1);
     expect(result.sources[0].provider).toBe("megaplay");
+  });
+
+  test("resolves MegaPlay without the title-based provider mapping", async () => {
+    let siteIdsCalled = false;
+
+    const result = await getEpisodeStreams(
+      154587,
+      1,
+      { type: "sub", provider: "megaplay", baseUrl },
+      deps({
+        getSiteIds: async () => {
+          siteIdsCalled = true;
+          return siteIds;
+        },
+      }),
+    );
+
+    expect(siteIdsCalled).toBe(false);
+    expect(result.provider).toBe("megaplay");
+    expect(result.providers[0].available).toBe(true);
+  });
+
+  test("maps only the requested title-based provider", async () => {
+    let mappingSource: string | undefined;
+
+    const result = await getEpisodeStreams(
+      154587,
+      1,
+      { type: "sub", provider: "anikoto", baseUrl },
+      deps({
+        getSiteIds: async (_id, source) => {
+          mappingSource = source;
+          return siteIds;
+        },
+      }),
+    );
+
+    expect(mappingSource).toBe("anikoto");
+    expect(result.provider).toBe("anikoto");
+    expect(result.sources).toHaveLength(2);
   });
 });

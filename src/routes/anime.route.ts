@@ -13,6 +13,7 @@ import { ErrorSchema } from "../schemas/error";
 import {
   animeIdParamSchema,
   episodeParamSchema,
+  episodeQuerySchema,
   streamQuerySchema,
 } from "../schemas/params";
 import { StreamResponseSchema } from "../schemas/streams";
@@ -51,7 +52,7 @@ animeRoutes.get(
   async (c) => {
     c.header(
       "Cache-Control",
-      "public, max-age=21600, s-maxage=21600, stale-while-revalidate=43200",
+      "public, max-age=21600, s-maxage=21600",
     );
     return c.json(await getAnimeDetailPage(c.req.valid("param").id));
   },
@@ -61,9 +62,9 @@ animeRoutes.get(
   "/:id/episodes",
   describeRoute({
     tags: ["Anime"],
-    summary: "Get merged episode list",
+    summary: "Get an episode list",
     description:
-      "Every episode number known by Anikoto, MegaPlay and DesiDub, merged with AniList titles/thumbnails and provider availability. Server counts are probed for up to 50 episodes; longer shows keep the list but skip the expensive per-episode probe.",
+      "Fetch one provider at a time by default (anikoto) so the response stays fast. Every episode number is merged with AniList titles/thumbnails and the selected provider's availability. Pass provider=all to aggregate Anikoto, MegaPlay and DesiDub. Server counts are only probed with probe=true (up to 50 episodes).",
     responses: {
       200: {
         description: "Merged episode list",
@@ -88,12 +89,15 @@ animeRoutes.get(
     },
   }),
   validateParams(animeIdParamSchema),
+  validateQuery(episodeQuerySchema),
   async (c) => {
-    c.header(
-      "Cache-Control",
-      "public, max-age=3600, s-maxage=3600, stale-while-revalidate=7200",
+    c.header("Cache-Control", "public, max-age=3600, s-maxage=3600");
+    return c.json(
+      await getAnimeEpisodesPage(
+        c.req.valid("param").id,
+        c.req.valid("query"),
+      ),
     );
-    return c.json(await getAnimeEpisodesPage(c.req.valid("param").id));
   },
 );
 
@@ -101,9 +105,9 @@ animeRoutes.get(
   "/:id/episodes/:ep/streams",
   describeRoute({
     tags: ["Streaming"],
-    summary: "Get every stream source for one episode",
+    summary: "Get stream sources for one episode",
     description:
-      "Resolves Anikoto, MegaPlay and DesiDub in parallel and returns every successful HLS/MP4/iframe source with proxied playlists, subtitles, audio tracks and qualities. Failed servers are returned separately instead of failing the whole request.",
+      "Resolves one provider by default (anikoto) and returns its HLS/MP4/iframe sources with proxied playlists, subtitles, audio tracks and qualities. Pass provider=all to aggregate Anikoto, MegaPlay and DesiDub. Failed servers are returned separately instead of failing the whole request.",
     responses: {
       200: {
         description: "Aggregated streams",
@@ -128,10 +132,7 @@ animeRoutes.get(
   validateParams(episodeParamSchema),
   validateQuery(streamQuerySchema),
   async (c) => {
-    c.header(
-      "Cache-Control",
-      "public, max-age=300, s-maxage=300, stale-while-revalidate=600",
-    );
+    c.header("Cache-Control", "public, max-age=300, s-maxage=300");
     return c.json(
       await getAnimeStreamsPage(
         c.req.valid("param"),
