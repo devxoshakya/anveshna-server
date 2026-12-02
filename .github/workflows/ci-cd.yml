@@ -111,7 +111,7 @@ jobs:
           cd "$deploy_dir"
           test -f .env
           export ANVESHNA_IMAGE="$image"
-          docker compose config -q
+          docker compose config >/dev/null
           docker compose up -d --no-build --remove-orphans
           container="$(docker compose ps -q api)"
           for attempt in $(seq 1 30); do
