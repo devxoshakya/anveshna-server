@@ -58,7 +58,7 @@ jobs:
       ORACLE_VM_USER: ${{ secrets.ORACLE_VM_USER }}
       ORACLE_VM_SSH_KEY: ${{ secrets.ORACLE_VM_SSH_KEY }}
       ORACLE_VM_KNOWN_HOSTS: ${{ secrets.ORACLE_VM_KNOWN_HOSTS }}
-      ORACLE_VM_DEPLOY_DIR: ${{ vars.ORACLE_VM_DEPLOY_DIR }}
+      ORACLE_VM_DEPLOY_DIR: /home/ubuntu/api
       GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GHCR_USERNAME: ${{ github.actor }}
     steps:
@@ -71,13 +71,6 @@ jobs:
           : "${ORACLE_VM_USER:?Set the ORACLE_VM_USER repository secret}"
           : "${ORACLE_VM_SSH_KEY:?Set the ORACLE_VM_SSH_KEY repository secret}"
           : "${ORACLE_VM_KNOWN_HOSTS:?Set the ORACLE_VM_KNOWN_HOSTS repository secret}"
-          : "${ORACLE_VM_DEPLOY_DIR:?Set the ORACLE_VM_DEPLOY_DIR repository variable}"
-
-          if [[ ! "$ORACLE_VM_DEPLOY_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
-            echo "ORACLE_VM_DEPLOY_DIR must be an absolute path without spaces."
-            exit 1
-          fi
-
           image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]'):$GITHUB_SHA"
           remote="$ORACLE_VM_USER@$ORACLE_VM_HOST"
           key_file="$(mktemp)"

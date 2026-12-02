@@ -94,11 +94,11 @@ Configure these repository secrets:
 | `ORACLE_VM_SSH_KEY` | Private deploy key; add its public key to the VM |
 | `ORACLE_VM_KNOWN_HOSTS` | Pinned `known_hosts` entry for the VM |
 
-Set repository variable `ORACLE_VM_DEPLOY_DIR` to a writable VM directory
-(for example `/opt/anveshna-server`). Install Docker Engine and the Compose
-plugin on the VM, create this directory, and place a configured `.env` there
-before the first deployment. Ensure the GHCR package grants this repository's
-workflow permission to pull it.
+The workflow deploys to `/home/ubuntu/api`, so set `ORACLE_VM_USER` to `ubuntu`.
+Install Docker Engine and the Compose plugin on the VM, ensure that directory
+is writable by `ubuntu`, and place a configured `.env` there before the first
+deployment. Ensure the GHCR package grants this repository's workflow
+permission to pull it.
 
 Environment variables:
 
