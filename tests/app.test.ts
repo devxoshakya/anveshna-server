@@ -1,0 +1,48 @@
+import { describe, expect, test } from "bun:test";
+import app from "../src/index";
+
+describe("app wiring", () => {
+  test("serves the OpenAPI document for every endpoint", async () => {
+    const response = await app.request("/openapi.json");
+    expect(response.status).toBe(200);
+
+    const spec = (await response.json()) as {
+      paths: Record<string, unknown>;
+    };
+
+    expect(spec.paths["/api/home"]).toBeDefined();
+    expect(spec.paths["/api/trending"]).toBeDefined();
+    expect(spec.paths["/api/search"]).toBeDefined();
+  });
+
+  test("serves the Scalar docs page", async () => {
+    const response = await app.request("/docs");
+    expect(response.status).toBe(200);
+
+    const html = await response.text();
+    expect(html).toContain("Anveshna API");
+    expect(html).toContain("mars");
+  });
+
+  test("rejects invalid query parameters with the error envelope", async () => {
+    const response = await app.request("/api/search?perPage=999");
+    expect(response.status).toBe(400);
+
+    const body = (await response.json()) as {
+      error: { code: string; message: string };
+    };
+
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  test("returns a JSON 404", async () => {
+    const response = await app.request("/api/nope");
+    expect(response.status).toBe(404);
+
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+
+    expect(body.error.code).toBe("NOT_FOUND");
+  });
+});

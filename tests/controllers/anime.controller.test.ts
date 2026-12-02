@@ -1,0 +1,96 @@
+import { describe, expect, test } from "bun:test";
+import {
+  getAnimeDetailPage,
+  getAnimeEpisodesPage,
+  getAnimeStreamsPage,
+} from "../../src/controllers/anime.controller";
+import { mapAnimeSummary, mapMediaDetail } from "../../src/mappers/detail";
+import type { EpisodeListResponse } from "../../src/schemas/episodes";
+import type { StreamResponse } from "../../src/schemas/streams";
+import { basicMedia, detailMedia } from "../fixtures";
+
+const detail = mapMediaDetail(detailMedia, null);
+
+const episodes: EpisodeListResponse["data"] = {
+  anime: mapAnimeSummary(basicMedia),
+  episodes: [],
+  summary: {
+    totalEpisodes: 28,
+    anikoto: { sub: 0, dub: 0, raw: 0 },
+    megaplay: { sub: 0, dub: 0, raw: 0 },
+    desidub: { sub: 0, dub: 0, raw: 0 },
+  },
+};
+
+const streams: StreamResponse["data"] = {
+  anime: mapAnimeSummary(basicMedia),
+  episode: 1,
+  type: "sub",
+  sources: [],
+  failures: [],
+  providers: [],
+};
+
+describe("anime controller", () => {
+  test("wraps detail in the data envelope", async () => {
+    let received: number | null = null;
+
+    const body = await getAnimeDetailPage(154587, {
+      getAnimeDetail: async (id) => {
+        received = id;
+        return detail;
+      },
+    });
+
+    expect(received).toBe(154587);
+    expect(body.data.id).toBe(154587);
+    expect(body.data.mal).toBeNull();
+  });
+
+  test("wraps the merged episode list in the data envelope", async () => {
+    let received: number | null = null;
+
+    const body = await getAnimeEpisodesPage(154587, {
+      getAnimeEpisodes: async (id) => {
+        received = id;
+        return episodes;
+      },
+    });
+
+    expect(received).toBe(154587);
+    expect(body.data.summary.totalEpisodes).toBe(28);
+  });
+
+  test("forwards stream params, query and base URL", async () => {
+    let received:
+      | { id: number; ep: number; type: string; provider: string; baseUrl: string }
+      | null = null;
+
+    const body = await getAnimeStreamsPage(
+      { id: 154587, ep: 1 },
+      { type: "dub", provider: "desidub" },
+      "https://api.example",
+      {
+        getEpisodeStreams: async (id, ep, options) => {
+          received = {
+            id,
+            ep,
+            type: options.type,
+            provider: options.provider,
+            baseUrl: options.baseUrl,
+          };
+          return { ...streams, type: options.type };
+        },
+      },
+    );
+
+    expect(received).toEqual({
+      id: 154587,
+      ep: 1,
+      type: "dub",
+      provider: "desidub",
+      baseUrl: "https://api.example",
+    });
+    expect(body.data.type).toBe("dub");
+  });
+});

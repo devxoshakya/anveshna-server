@@ -1,0 +1,8 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "anime-catalogue",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-30"
+  // Node compatibility is on by default at this date per Cloudflare docs.
+  // Copy worker.ts into src/worker.ts or adapt main to your existing project.
+}

@@ -1,0 +1,98 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import app from "../../src/index";
+import { detailMedia } from "../fixtures";
+
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function stubMedia(media: unknown, status = 200) {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ data: { Media: media } }), {
+      status,
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+}
+
+describe("GET /api/anime/:id", () => {
+  test("returns the full detail payload without a MAL lookup when idMal is null", async () => {
+    stubMedia({ ...detailMedia, idMal: null });
+
+    const response = await app.request("/api/anime/154587");
+    expect(response.status).toBe(200);
+
+    const body = (await response.json()) as {
+      data: {
+        id: number;
+        characters: { items: unknown[] };
+        relations: unknown[];
+        mal: unknown;
+      };
+    };
+
+    expect(body.data.id).toBe(154587);
+    expect(body.data.characters.items).toHaveLength(1);
+    expect(body.data.relations).toHaveLength(1);
+    expect(body.data.mal).toBeNull();
+    expect(response.headers.get("cache-control")).toContain("max-age=21600");
+  });
+
+  test("returns 404 when AniList has no media", async () => {
+    stubMedia(null);
+
+    const response = await app.request("/api/anime/999999");
+    expect(response.status).toBe(404);
+
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("NOT_FOUND");
+  });
+
+  test("returns 502 when AniList fails", async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ errors: [{ message: "upstream down" }] }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+
+    const response = await app.request("/api/anime/154587");
+    expect(response.status).toBe(502);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("UPSTREAM_ERROR");
+  });
+
+  test("rejects a non-numeric ID", async () => {
+    const response = await app.request("/api/anime/not-an-id");
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
+});
+
+describe("anime episode routes", () => {
+  test("registers the episodes and streams paths in OpenAPI", async () => {
+    const response = await app.request("/openapi.json");
+    const spec = (await response.json()) as { paths: Record<string, unknown> };
+
+    expect(spec.paths["/api/anime/{id}"]).toBeDefined();
+    expect(spec.paths["/api/anime/{id}/episodes"]).toBeDefined();
+    expect(spec.paths["/api/anime/{id}/episodes/{ep}/streams"]).toBeDefined();
+  });
+
+  test("rejects an invalid episode number", async () => {
+    const response = await app.request(
+      "/api/anime/154587/episodes/0/streams",
+    );
+    expect(response.status).toBe(400);
+  });
+
+  test("rejects an invalid stream type", async () => {
+    const response = await app.request(
+      "/api/anime/154587/episodes/1/streams?type=commentary",
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
+});
