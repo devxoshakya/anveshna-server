@@ -82,7 +82,7 @@ app.get(
   "/docs",
   Scalar({
     url: "/openapi.json",
-    theme: "mars",
+    theme: "elysiajs",
     pageTitle: "Anveshna API",
   }),
 );
