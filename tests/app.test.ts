@@ -25,7 +25,7 @@ describe("app wiring", () => {
 
     const html = await response.text();
     expect(html).toContain("Anveshna API");
-    expect(html).toContain("mars");
+    expect(html).toContain("elysiajs");
   });
 
   test("rejects invalid query parameters with the error envelope", async () => {
