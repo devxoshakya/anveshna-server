@@ -78,7 +78,16 @@ jobs:
           printf '%s\n' "$ORACLE_VM_SSH_KEY" > "$key_file"
           chmod 600 "$key_file"
           install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$ORACLE_VM_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          if ! printf '%s\n' "$ORACLE_VM_KNOWN_HOSTS" | awk -v host="$ORACLE_VM_HOST" '
+            $1 !~ /^#/ && NF >= 3 && $2 ~ /^(ssh-|ecdsa-sha2-)/ {
+              print host, $2, $3
+              found = 1
+            }
+            END { if (!found) exit 1 }
+          ' > "$HOME/.ssh/known_hosts"; then
+            echo "ORACLE_VM_KNOWN_HOSTS must contain complete ssh-keyscan key lines."
+            exit 1
+          fi
           chmod 600 "$HOME/.ssh/known_hosts"
           ssh_args=(-i "$key_file" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")

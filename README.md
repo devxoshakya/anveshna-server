@@ -89,16 +89,17 @@ Configure these repository secrets:
 
 | Secret | Purpose |
 | --- | --- |
-| `ORACLE_VM_HOST` | VM public hostname or IP |
+| `ORACLE_VM_HOST` | VM public hostname or IP only (no `user@` or scheme) |
 | `ORACLE_VM_USER` | SSH user with Docker access |
 | `ORACLE_VM_SSH_KEY` | Private deploy key; add its public key to the VM |
-| `ORACLE_VM_KNOWN_HOSTS` | Pinned `known_hosts` entry for the VM |
+| `ORACLE_VM_KNOWN_HOSTS` | Complete non-comment key lines from `ssh-keyscan -H <host>` |
 
 The workflow deploys to `/home/ubuntu/api`, so set `ORACLE_VM_USER` to `ubuntu`.
 Install Docker Engine and the Compose plugin on the VM, ensure that directory
 is writable by `ubuntu`, and place a configured `.env` there before the first
 deployment. Ensure the GHCR package grants this repository's workflow
-permission to pull it.
+permission to pull it. Host-key entries are rebound to `ORACLE_VM_HOST` by the
+workflow, so use the same plain host value for both the secret and key scan.
 
 Environment variables:
 
