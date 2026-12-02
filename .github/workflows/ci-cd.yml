@@ -93,8 +93,6 @@ jobs:
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
 
           ssh "${ssh_args[@]}" "$remote" "mkdir -p '$ORACLE_VM_DEPLOY_DIR'"
-          scp "${ssh_args[@]}" docker-compose.yml \
-            "$remote:$ORACLE_VM_DEPLOY_DIR/docker-compose.yml"
 
           printf '%s' "$GHCR_TOKEN" | ssh "${ssh_args[@]}" "$remote" \
             "docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin"
@@ -110,22 +108,33 @@ jobs:
           image="$2"
           cd "$deploy_dir"
           test -f .env
-          export ANVESHNA_IMAGE="$image"
-          docker compose config >/dev/null
-          docker compose up -d --no-build --remove-orphans
-          container="$(docker compose ps -q api)"
+          port="$(awk -F= '$1 == "PORT" { print $2; exit }' .env)"
+          port="${port:-3000}"
+          if [[ ! "$port" =~ ^[0-9]+$ ]] || ((port < 1 || port > 65535)); then
+            echo "PORT in .env must be an integer from 1 to 65535."
+            exit 1
+          fi
+          docker rm -f anveshna-api >/dev/null 2>&1 || true
+          docker run -d \
+            --name anveshna-api \
+            --restart unless-stopped \
+            --env-file .env \
+            -e PORT="$port" \
+            -e HOST=0.0.0.0 \
+            -p "$port:$port" \
+            "$image"
           for attempt in $(seq 1 30); do
-            status="$(docker inspect --format '{{.State.Health.Status}}' "$container")"
+            status="$(docker inspect --format '{{.State.Health.Status}}' anveshna-api)"
             if [ "$status" = healthy ]; then
               echo "API is healthy."
               exit 0
             fi
             if [ "$status" = unhealthy ]; then
-              docker compose logs --tail=100 api
+              docker logs --tail=100 anveshna-api
               exit 1
             fi
             sleep 2
           done
-          docker compose logs --tail=100 api
+          docker logs --tail=100 anveshna-api
           exit 1
           REMOTE

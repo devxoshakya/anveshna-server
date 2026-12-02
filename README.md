@@ -82,8 +82,9 @@ ANVESHNA_IMAGE=ghcr.io/OWNER/REPOSITORY:TAG docker compose up -d
 
 The workflow at `.github/workflows/ci-cd.yml` runs tests and builds/pushes the
 `linux/amd64` image to GHCR in parallel, then deploys the commit-tagged image
-over SSH from the `main` branch. It copies only `docker-compose.yml`; keep the
-VM's `.env` on the VM and configure it separately.
+over SSH from the `main` branch using `docker run`. Keep the VM's `.env` on the
+VM and configure it separately; the deployment does not require the Compose
+plugin on the VM.
 
 Configure these repository secrets:
 
@@ -95,11 +96,11 @@ Configure these repository secrets:
 | `ORACLE_VM_KNOWN_HOSTS` | Complete non-comment key lines from `ssh-keyscan -H <host>` |
 
 The workflow deploys to `/home/ubuntu/api`, so set `ORACLE_VM_USER` to `ubuntu`.
-Install Docker Engine and the Compose plugin on the VM, ensure that directory
-is writable by `ubuntu`, and place a configured `.env` there before the first
-deployment. Ensure the GHCR package grants this repository's workflow
-permission to pull it. Host-key entries are rebound to `ORACLE_VM_HOST` by the
-workflow, so use the same plain host value for both the secret and key scan.
+Install Docker Engine on the VM and ensure `ubuntu` can run Docker and write to
+that directory. Place a configured `.env` there before the first deployment.
+Ensure the GHCR package grants this repository's workflow permission to pull
+it. Host-key entries are rebound to `ORACLE_VM_HOST` by the workflow, so use
+the same plain host value for both the secret and key scan.
 
 Environment variables:
 

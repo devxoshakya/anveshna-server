@@ -385,9 +385,8 @@ loads runtime configuration from `.env`; start from `.env.example`.
 `docker-compose.yml` runs the API and exposes port 3000. FlareSolverr is an
 optional `desidub` profile because it includes Chromium and is much larger than
 the API image. GitHub Actions tests and publishes `linux/amd64` to GHCR in
-parallel, then deploys the image to the Oracle VM over SSH. The VM keeps its own
-`.env`; the workflow only copies the Compose file and pulls the commit-tagged
-image.
+parallel, then deploys the image to the Oracle VM over SSH with `docker run`.
+The VM keeps its own `.env`; deployment does not require Docker Compose there.
 
 ## Decisions log
 
