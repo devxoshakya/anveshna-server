@@ -259,6 +259,7 @@ export async function fetchVideo(
   url: string,
   range?: string | null,
   referer?: string | null,
+  headerTimeoutMs = 15_000,
 ): Promise<Response> {
   const safeUrl = assertSafeProxyUrl(url);
   const headers = upstreamHeaders(referer);
@@ -266,11 +267,15 @@ export async function fetchVideo(
     (headers as Record<string, string>).Range = range;
   }
 
-  // Video/segment bodies can be streamed for minutes. This timeout only guards
-  // against a completely stalled upstream; a short timeout would cut off
-  // large MP4 files while the client is still playing.
-  return fetch(safeUrl, {
-    headers,
-    signal: AbortSignal.timeout(600_000),
-  });
+  // Only the response headers are timed out. `AbortSignal.timeout` keeps
+  // ticking and would abort the body mid-playback, truncating anything longer
+  // than the timeout, so clear the timer as soon as the upstream answers.
+  // shortcut: a stalled body is not cut off, rely on client disconnect.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), headerTimeoutMs);
+  try {
+    return await fetch(safeUrl, { headers, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }

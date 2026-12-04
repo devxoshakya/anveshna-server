@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   assertSafeProxyUrl,
+  fetchVideo,
   proxyHlsUrl,
   proxySegmentUrl,
   proxySubtitleUrl,
@@ -171,6 +172,65 @@ describe("rewriteHlsPlaylist", () => {
 
     expect(rewritten).toContain('NAME="English",DEFAULT=NO');
     expect(rewritten).toContain('NAME="Hindi",DEFAULT=YES');
+  });
+});
+
+describe("fetchVideo", () => {
+  const originalFetch = globalThis.fetch;
+
+  const stubFetch = (impl: typeof fetch) => {
+    globalThis.fetch = impl;
+    return () => {
+      globalThis.fetch = originalFetch;
+    };
+  };
+
+  test("keeps streaming a body that outlives the header timeout", async () => {
+    let signal: AbortSignal | null | undefined;
+    const restore = stubFetch((async (_input, init) => {
+      signal = init?.signal;
+      const body = new ReadableStream({
+        start(controller) {
+          setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode("ok"));
+            controller.close();
+          }, 80);
+        },
+      });
+      return new Response(body);
+    }) as typeof fetch);
+
+    try {
+      const response = await fetchVideo(
+        "https://cdn.example/movie.mp4",
+        "bytes=0-",
+        null,
+        10,
+      );
+      expect(await response.text()).toBe("ok");
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  test("fails when the upstream never sends headers", async () => {
+    const restore = stubFetch(((input, init) => {
+      if (String(input).includes("127.0.0.1")) return originalFetch(input, init);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        );
+      });
+    }) as typeof fetch);
+
+    try {
+      await expect(
+        fetchVideo("https://cdn.example/stalled.mp4", null, null, 10),
+      ).rejects.toThrow();
+    } finally {
+      restore();
+    }
   });
 });
 

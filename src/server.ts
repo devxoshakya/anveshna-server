@@ -4,6 +4,13 @@ import app from "./index";
 const port = Number(process.env.PORT ?? 3000);
 const hostname = process.env.HOST ?? "0.0.0.0";
 
+if (process.env.NODE_ENV === "production" && !process.env.PUBLIC_BASE_URL) {
+  console.warn(
+    "public_base_url_unset",
+    "Proxy URLs will use the request Host header; set PUBLIC_BASE_URL behind a reverse proxy.",
+  );
+}
+
 const server = serve(
   {
     fetch: app.fetch,
