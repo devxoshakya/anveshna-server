@@ -11,12 +11,9 @@ import type {
   AnikotoServer,
   AnikotoStream,
 } from "../src/providers/anikoto";
-import type {
-  DesidubEpisode,
-  DesidubServer,
-  DesidubStream,
-} from "../src/providers/desidub";
 import type { MegaPlayStream } from "../src/providers/megaplay";
+import type { MalEpisode, MalMetadata } from "../src/providers/mal";
+import type { TmdbEpisodeData } from "../src/providers/tmdb";
 
 export const media: AniListMedia = {
   id: 154587,
@@ -242,7 +239,6 @@ export const siteIds: SiteIds = {
   altTitle: "Sousou no Frieren",
   siteIds: {
     anikoto: "frieren-beyond-journeys-end",
-    desidub: "frieren-hindi-dub",
   },
 };
 
@@ -251,29 +247,10 @@ export const anikotoEpisodes: AnikotoEpisode[] = [
   { num: 2, id: "anikoto-ep-2", title: "Episode 2" },
 ];
 
-export const desidubEpisodes: DesidubEpisode[] = [
-  { num: 1, id: "desidub-ep-1", title: "Episode 1 - Hindi" },
-];
-
 export const anikotoServers: AnikotoServer[] = [
   { name: "HD-1", sourceId: "a1", type: "sub" },
   { name: "HD-2", sourceId: "a2", type: "sub" },
   { name: "Dub-1", sourceId: "a3", type: "dub" },
-];
-
-export const desidubServers: DesidubServer[] = [
-  {
-    name: "VidMoly",
-    sourceId: "d1",
-    type: "dub",
-    dubGroup: "Hindi",
-  },
-  {
-    name: "StreamRuby",
-    sourceId: "d2",
-    type: "dub",
-    dubGroup: "Hindi",
-  },
 ];
 
 export const anikotoStream: AnikotoStream = {
@@ -285,30 +262,35 @@ export const anikotoStream: AnikotoStream = {
   type: "hls",
 };
 
-export const desidubStream: DesidubStream = {
-  embedUrl: "https://desidub.example/embed/1",
-  m3u8: "https://cdn.example/hindi.m3u8",
-  mp4: "https://cdn.example/hindi.mp4",
-  referer: "https://desidub.example/",
-  subtitles: [{ lang: "Hindi", url: "https://cdn.example/hi.vtt" }],
-  audioTracks: [
-    {
-      lang: "hi",
-      name: "Hindi",
-      url: "https://cdn.example/hi.m3u8",
-      default: true,
-    },
-  ],
-  qualities: [
-    {
-      label: "720p",
-      url: "https://cdn.example/720.m3u8",
-      bandwidth: 2000000,
-      resolution: "1280x720",
-    },
-  ],
-  serverName: "VidMoly",
-  type: "hls",
+export const malMetadata: MalMetadata = {
+  malId: 52991,
+  title: "Sousou no Frieren",
+  titleEnglish: "Frieren: Beyond Journey's End",
+  titleJapanese: "葬送のフリーレン",
+  score: 9.3,
+  scoredBy: 100000,
+  rank: 1,
+  episodes: 28,
+};
+
+export const malEpisodeRows: MalEpisode[] = [
+  {
+    number: 1,
+    title: "The Journey's End",
+    aired: "2023-09-29",
+    filler: false,
+    recap: false,
+  },
+];
+
+export const tmdbEpisode: TmdbEpisodeData = {
+  title: "The Journey's End",
+  description: "Frieren and her party finish their journey.",
+  aired: "2023-09-29",
+  thumbnail: "https://image.tmdb.org/t/p/w780/still.jpg",
+  thumbnailOriginal: "https://image.tmdb.org/t/p/original/still.jpg",
+  season: 1,
+  episode: 1,
 };
 
 export const megaplayStream: MegaPlayStream = {

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AnimeSummarySchema } from "./detail";
 
 export const StreamTypeSchema = z.enum(["sub", "dub", "raw", "all"]);
-export const ProviderNameSchema = z.enum(["anikoto", "megaplay", "desidub"]);
+export const ProviderNameSchema = z.enum(["anikoto", "megaplay"]);
 
 export const SubtitleSchema = z.object({
   lang: z.string(),
@@ -32,7 +32,6 @@ export const StreamSourceSchema = z.object({
   provider: ProviderNameSchema,
   server: z.string(),
   type: z.enum(["sub", "dub", "raw"]),
-  dubGroup: z.string().nullable(),
   playbackMode: z.enum(["hls", "iframe", "mp4"]),
   embedUrl: z.string().nullable(),
   m3u8: z.string().nullable(),
@@ -45,6 +44,16 @@ export const StreamSourceSchema = z.object({
   qualities: z.array(QualitySchema),
   availableServers: z.array(z.string()),
   note: z.string().nullable(),
+});
+
+export const SkipIntervalSchema = z.object({
+  start: z.number(),
+  end: z.number(),
+});
+
+export const SkipTimesSchema = z.object({
+  intro: SkipIntervalSchema.nullable(),
+  outro: SkipIntervalSchema.nullable(),
 });
 
 export const StreamFailureSchema = z.object({
@@ -61,10 +70,11 @@ export const ProviderResultSchema = z.object({
 
 export const StreamResponseSchema = z.object({
   data: z.object({
-    provider: z.enum(["anikoto", "megaplay", "desidub", "all"]),
+    provider: z.enum(["anikoto", "megaplay", "all"]),
     anime: AnimeSummarySchema,
     episode: z.number(),
     type: StreamTypeSchema,
+    skip: SkipTimesSchema,
     sources: z.array(StreamSourceSchema),
     failures: z.array(StreamFailureSchema),
     providers: z.array(ProviderResultSchema),
@@ -72,6 +82,7 @@ export const StreamResponseSchema = z.object({
 });
 
 export type StreamSource = z.infer<typeof StreamSourceSchema>;
+export type SkipTimes = z.infer<typeof SkipTimesSchema>;
 export type StreamFailure = z.infer<typeof StreamFailureSchema>;
 export type ProviderResult = z.infer<typeof ProviderResultSchema>;
 export type StreamResponse = z.infer<typeof StreamResponseSchema>;

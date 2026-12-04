@@ -21,6 +21,14 @@ export type MalPicture = {
   thumbnail: string | null;
 };
 
+export type MalEpisode = {
+  number: number;
+  title: string;
+  aired: string | null;
+  filler: boolean;
+  recap: boolean;
+};
+
 export type MalEnrichment = {
   malId: number;
   score: number | null;
@@ -172,6 +180,108 @@ async function scrapePictures(malId: number): Promise<MalPicture[]> {
   return parsePictures(cheerio.load(response.data));
 }
 
+const EPISODES_PER_PAGE = 100;
+const MAX_EPISODE_PAGES = 12;
+
+const MONTHS: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+/**
+ * MAL renders air dates as "Nov 26, 2026". The API contract is ISO
+ * (YYYY-MM-DD), matching what TMDB returns, so clients never have to parse two
+ * formats. Unparseable values ("Not yet aired") become null.
+ */
+export function parseMalAirDate(
+  text: string | null | undefined,
+): string | null {
+  const value = text?.trim();
+  if (!value) return null;
+
+  const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return value;
+
+  const match = value.match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),\s*(\d{4})$/);
+  if (!match) return null;
+
+  const month = MONTHS[match[1].toLowerCase()];
+  const day = Number.parseInt(match[2], 10);
+  if (!month || day < 1 || day > 31) return null;
+
+  return `${match[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function parseEpisodeRows(
+  $: cheerio.CheerioAPI,
+  malId: number,
+): MalEpisode[] {
+  const episodes: MalEpisode[] = [];
+  const seen = new Set<number>();
+
+  $("tr").each((_, element) => {
+    const row = $(element);
+    const numberCell = row.find("td.episode-number");
+    if (!numberCell.length) return;
+
+    const titleCell = row.find("td.episode-title");
+    // MAL renders a "Compact" summary row alongside the detailed rows. It
+    // stacks every episode number/title inside one row, so a valid detailed
+    // row has exactly one title anchor.
+    if (titleCell.find("a").length !== 1) return;
+
+    const rawNumber = numberCell.text().trim();
+    if (!/^\d{1,4}$/.test(rawNumber)) return;
+
+    const number = Number.parseInt(rawNumber, 10);
+    if (!Number.isInteger(number) || seen.has(number)) return;
+
+    const link = titleCell.find("a").first();
+    const title = link.text().trim();
+    if (!title) return;
+
+    const aired = parseMalAirDate(row.find("td.episode-aired").text());
+
+    const cellText = titleCell.text().toLowerCase();
+    seen.add(number);
+    episodes.push({
+      number,
+      title,
+      aired,
+      filler: cellText.includes("filler"),
+      recap: cellText.includes("recap"),
+    });
+  });
+
+  return episodes;
+}
+
+async function scrapeEpisodes(malId: number): Promise<MalEpisode[]> {
+  const episodes: MalEpisode[] = [];
+
+  for (let page = 0; page < MAX_EPISODE_PAGES; page += 1) {
+    const offset = page * EPISODES_PER_PAGE;
+    const response = await http.get(`/anime/${malId}/_/episode`, {
+      params: offset ? { offset } : {},
+    });
+    const rows = parseEpisodeRows(cheerio.load(response.data), malId);
+    episodes.push(...rows);
+    if (rows.length < EPISODES_PER_PAGE) break;
+  }
+
+  return episodes;
+}
+
 export async function getMalMetadata(
   malId: number,
 ): Promise<MalMetadata | null> {
@@ -190,6 +300,18 @@ export async function getMalPictures(malId: number): Promise<MalPicture[]> {
   if (cached) return cached;
 
   const result = await malQueue.add(() => scrapePictures(malId));
+  cacheSet(cacheKey, result, "mapping");
+  return result;
+}
+
+export async function getMalEpisodes(malId: number): Promise<MalEpisode[]> {
+  if (!Number.isInteger(malId) || malId <= 0) return [];
+
+  const cacheKey = `mal:episodes:${malId}`;
+  const cached = cacheGet<MalEpisode[]>(cacheKey);
+  if (cached) return cached;
+
+  const result = await malQueue.add(() => scrapeEpisodes(malId));
   cacheSet(cacheKey, result, "mapping");
   return result;
 }

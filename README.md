@@ -1,8 +1,8 @@
 # anveshna-server
 
 Read-only REST API for the Anveshna anime UI. It combines AniList metadata with
-Anikoto, MegaPlay and DesiDub streaming sources, plus a small MAL enrichment for
-scores and artwork.
+Anikoto and MegaPlay streaming sources, plus a small MAL enrichment for scores
+and artwork.
 
 The service runs TypeScript directly on Bun in Docker (no build step and no
 Cloudflare Workers).
@@ -36,10 +36,9 @@ curl "http://localhost:3000/api/search?q=frieren&genres=Adventure,Fantasy&sort=S
 curl "http://localhost:3000/api/anime/154587"
 curl "http://localhost:3000/api/anime/154587/episodes?provider=anikoto"
 curl "http://localhost:3000/api/anime/154587/episodes?provider=megaplay"
-curl "http://localhost:3000/api/anime/154587/episodes?provider=desidub"
 curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provider=anikoto"
 curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provider=megaplay"
-curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provider=desidub"
+curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provider=all"
 ```
 
 ## Development
@@ -109,7 +108,6 @@ Environment variables:
 | `PORT` | `3000` | HTTP port inside the container |
 | `HOST` | `0.0.0.0` | Bind address |
 | `PUBLIC_BASE_URL` | request origin | Public URL used when building HLS/subtitle/video proxy URLs |
-| `FLARESOLVERR_URL` | empty | Optional FlareSolverr endpoint for DesiDub |
 | `CF_ACCOUNT_ID` | — | Cloudflare account ID for KV |
 | `CF_KV_NAMESPACE_ID` | — | KV namespace ID |
 | `CF_API_TOKEN` | empty | Cloudflare API token with KV read/write permissions |
@@ -122,30 +120,35 @@ Environment variables:
 | `CACHE_TTL_EPISODES` | `3600` | Episode list cache (seconds) |
 | `CACHE_TTL_STREAM` | `300` | Resolved stream cache (seconds) |
 | `MAL_SCRAPE_DELAY_MS` | `700` | Delay between MAL requests |
+| `TMDB_API_KEY` | empty | Optional TMDB v3 key for episode descriptions and high-resolution thumbnails |
 
-Episode and stream requests accept `provider=anikoto`, `provider=megaplay`, or
-`provider=desidub`. Request each independently (and in parallel from the client)
-to avoid waiting on slower providers; `provider=all` remains available when a
-combined result is needed.
+Episode lists are always built from MegaPlay's AniList/MAL episode range and
+enriched with MAL/TMDB metadata (title, description, release date, thumbnail,
+filler/recap) plus MegaPlay sub/dub availability. The `provider` query selects
+which extra Anikoto availability to merge (`megaplay` by default).
+The episode list only contains episodes that have aired: future-dated episodes
+are omitted, and an episode airing today is omitted until TMDB has a thumbnail
+and a real title for it (`summary.totalEpisodes` still reports the published
+total, so it can be larger than `episodes.length` while a show is airing).
 
-### DesiDub and Cloudflare
+Episode `aired` values are always ISO 8601 (`YYYY-MM-DD`), whether they came
+from TMDB or the MAL fallback. TMDB rate limits, gateway errors and dropped
+connections are retried; only a real 404 is remembered as "no metadata". If an
+episode lookup still fails, the response is served with a 30-second
+`Cache-Control` and cached for 30 seconds instead of an hour, so the missing
+thumbnail or description heals once TMDB recovers.
 
-DesiDub is behind Cloudflare's managed challenge. Without a solver, DesiDub is
-reported as unavailable and the rest of the response still works. To enable it,
-set `FLARESOLVERR_URL=http://flaresolverr:8191` in `.env`, then run the
-optional FlareSolverr profile:
-
-```sh
-docker compose --profile desidub up -d
-```
-
-FlareSolverr includes Chromium, so it is a separate container. The API image
-itself stays small.
+Stream responses include AniSkip intro/outro skip times. Episode and stream
+requests accept `provider=anikoto`, `provider=megaplay`, or `provider=all`.
+Request each independently (and in parallel from the client) to avoid waiting on
+slower providers; `provider=all` remains available when a combined result is
+needed. Without `TMDB_API_KEY`, episode titles, dates and thumbnails fall back to
+MAL and AniList `streamingEpisodes`.
 
 ## How it fits together
 
 ```
-routes -> controllers -> services -> AniList / Anikoto / MegaPlay / DesiDub / MAL
+routes -> controllers -> services -> AniList / Anikoto / MegaPlay / MAL
                 |             |
               mappers      providers + proxy
                 |
@@ -156,11 +159,14 @@ routes -> controllers -> services -> AniList / Anikoto / MegaPlay / DesiDub / MA
 - `/api/anime/:id` requests AniList relations, characters/voice actors,
   recommendations, tags, studios, external links, rankings, trailer and next
   airing data, then adds the MAL score and picture gallery.
-- `/api/anime/:id/episodes?provider=...` loads one provider per request and
-  combines its episode data with AniList titles and thumbnails. Server counts
-  are opt-in with `probe=true`.
+- `/api/anime/:id/episodes?provider=...` always builds the list from MegaPlay's
+  episode range and enriches it from MAL/TMDB (title, description, release date,
+  thumbnail, filler/recap) with MegaPlay sub/dub availability. Anikoto
+  availability is merged for the selected provider; its server list is opt-in
+  with `probe=true` (the default).
 - `/api/anime/:id/episodes/:ep/streams?provider=...` resolves one provider per
-  request and returns its successful sources plus per-server failures.
+  request and returns its successful sources plus per-server failures, along
+  with AniSkip intro/outro skip times for the episode.
 - The HLS proxy rewrites variants, audio renditions and subtitles through this
   API, while segments, keys and init maps use a separate binary pass-through
   route. This keeps the browser from hitting CORS/Referer issues without

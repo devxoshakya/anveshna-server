@@ -24,8 +24,8 @@ describe("query schemas", () => {
       provider: "anikoto",
     });
     expect(episodeQuerySchema.parse({})).toEqual({
-      provider: "anikoto",
-      probe: false,
+      provider: "megaplay",
+      probe: true,
     });
     expect(episodeQuerySchema.parse({ provider: "all", probe: "true" })).toEqual(
       {

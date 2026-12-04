@@ -6,13 +6,12 @@ import {
   getAnikotoServers,
   type AnikotoStream,
 } from "../providers/anikoto";
+import { getSkipTimes } from "../providers/aniskip";
 import {
-  getDesidubEpisodes,
-  getDesidubServers,
-  getDesidubStream,
-  type DesidubStream,
-} from "../providers/desidub";
-import { getSiteIds, type ProviderName, type SiteIds } from "../providers/mapper";
+  getSiteIds,
+  type ProviderName,
+  type SiteIds,
+} from "../providers/mapper";
 import { getMegaPlayStream, type MegaPlayStream } from "../providers/megaplay";
 import type {
   ProviderResult,
@@ -21,11 +20,7 @@ import type {
   StreamResponse,
 } from "../schemas/streams";
 import { fetchMediaBasic } from "./anilist";
-import {
-  proxyHlsUrl,
-  proxySubtitleUrl,
-  proxyVideoUrl,
-} from "./proxy";
+import { proxyHlsUrl, proxySubtitleUrl } from "./proxy";
 
 type AudioType = "sub" | "dub" | "raw";
 
@@ -48,10 +43,8 @@ export type StreamDeps = {
   getAnikotoEpisodes: typeof getAnikotoEpisodes;
   getAnikotoServers: typeof getAnikotoServers;
   getAnikotoEmbedUrl: typeof getAnikotoEmbedUrl;
-  getDesidubEpisodes: typeof getDesidubEpisodes;
-  getDesidubServers: typeof getDesidubServers;
-  getDesidubStream: typeof getDesidubStream;
   getMegaPlayStream: typeof getMegaPlayStream;
+  getSkipTimes: typeof getSkipTimes;
 };
 
 const defaultDeps: StreamDeps = {
@@ -60,11 +53,12 @@ const defaultDeps: StreamDeps = {
   getAnikotoEpisodes,
   getAnikotoServers,
   getAnikotoEmbedUrl,
-  getDesidubEpisodes,
-  getDesidubServers,
-  getDesidubStream,
   getMegaPlayStream,
+  getSkipTimes,
 };
+
+/** Anikoto server resolution fans out over its server list. */
+const ANIKOTO_SERVER_CONCURRENCY = 4;
 
 function isTypeMatch(serverType: AudioType, requested: StreamOptions["type"]) {
   return requested === "all" || serverType === requested;
@@ -119,7 +113,6 @@ function anikotoSource(
     provider: "anikoto",
     server: serverName,
     type: serverType,
-    dubGroup: null,
     playbackMode,
     embedUrl: stream.embedUrl ?? null,
     m3u8: stream.m3u8 ?? null,
@@ -139,58 +132,6 @@ function anikotoSource(
   };
 }
 
-function desidubSource(
-  baseUrl: string,
-  serverName: string,
-  serverType: AudioType,
-  dubGroup: string | null,
-  stream: DesidubStream,
-  availableServers: string[],
-): StreamSource {
-  const referer = stream.referer ?? null;
-  const playbackMode = stream.m3u8
-    ? "hls"
-    : stream.mp4
-      ? "mp4"
-      : "iframe";
-
-  return {
-    provider: "desidub",
-    server: stream.serverName || serverName,
-    type: serverType,
-    dubGroup,
-    playbackMode,
-    embedUrl: stream.embedUrl ?? null,
-    m3u8: stream.m3u8 ?? null,
-    hlsProxyUrl: stream.m3u8
-      ? proxyHlsUrl(baseUrl, stream.m3u8, referer)
-      : null,
-    mp4: stream.mp4 ?? null,
-    mp4ProxyUrl: stream.mp4 ? proxyVideoUrl(baseUrl, stream.mp4, referer) : null,
-    referer,
-    subtitles: subtitlesFor(baseUrl, referer, stream.subtitles),
-    audioTracks: (stream.audioTracks ?? []).map((track) => ({
-      lang: track.lang,
-      name: track.name,
-      url: track.url,
-      proxyUrl: proxyHlsUrl(baseUrl, track.url, referer),
-      default: Boolean(track.default),
-    })),
-    qualities: (stream.qualities ?? []).map((quality) => ({
-      label: quality.label,
-      url: quality.url,
-      proxyUrl: proxyHlsUrl(baseUrl, quality.url, referer),
-      bandwidth: quality.bandwidth ?? null,
-      resolution: quality.resolution ?? null,
-    })),
-    availableServers,
-    note:
-      stream.m3u8 || stream.mp4
-        ? null
-        : "No direct stream extracted; use embedUrl in an iframe.",
-  };
-}
-
 function megaplaySource(
   baseUrl: string,
   type: AudioType,
@@ -203,7 +144,6 @@ function megaplaySource(
     provider: "megaplay",
     server: stream.serverName || "MegaPlay Direct",
     type,
-    dubGroup: null,
     playbackMode,
     embedUrl: stream.embedUrl ?? null,
     m3u8: stream.m3u8 ?? null,
@@ -267,40 +207,44 @@ async function resolveAnikoto(
   }
 
   const availableServers = filtered.map((server) => server.name);
-  const results = await mapLimit(filtered, 3, async (server) => {
-    try {
-      const stream = await deps.getAnikotoEmbedUrl(server.sourceId);
-      if (!stream) {
+  const results = await mapLimit(
+    filtered,
+    ANIKOTO_SERVER_CONCURRENCY,
+    async (server) => {
+      try {
+        const stream = await deps.getAnikotoEmbedUrl(server.sourceId);
+        if (!stream) {
+          return {
+            source: null,
+            failure: {
+              provider: "anikoto" as const,
+              server: server.name,
+              error: "Stream resolver returned no source.",
+            },
+          };
+        }
+        return {
+          source: anikotoSource(
+            options.baseUrl,
+            server.name,
+            server.type,
+            stream,
+            availableServers,
+          ),
+          failure: null,
+        };
+      } catch (error) {
         return {
           source: null,
           failure: {
             provider: "anikoto" as const,
             server: server.name,
-            error: "Stream resolver returned no source.",
+            error: error instanceof Error ? error.message : String(error),
           },
         };
       }
-      return {
-        source: anikotoSource(
-          options.baseUrl,
-          server.name,
-          server.type,
-          stream,
-          availableServers,
-        ),
-        failure: null,
-      };
-    } catch (error) {
-      return {
-        source: null,
-        failure: {
-          provider: "anikoto" as const,
-          server: server.name,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      };
-    }
-  });
+    },
+  );
 
   return {
     provider: "anikoto",
@@ -311,98 +255,6 @@ async function resolveAnikoto(
     error: results.some((result) => result.source)
       ? null
       : "All Anikoto servers failed to resolve.",
-  };
-}
-
-async function resolveDesidub(
-  siteIds: SiteIds | null,
-  episode: number,
-  options: StreamOptions,
-  deps: StreamDeps,
-): Promise<ProviderResolution> {
-  const slug = siteIds?.siteIds.desidub;
-  if (!slug) {
-    return {
-      provider: "desidub",
-      sources: [],
-      failures: [],
-      error: "Not indexed on DesiDub.",
-    };
-  }
-
-  const episodes = await deps.getDesidubEpisodes(slug).catch(() => []);
-  const match = episodes.find(
-    (item) => Math.abs(item.num - episode) < 0.001,
-  );
-  if (!match) {
-    return {
-      provider: "desidub",
-      sources: [],
-      failures: [],
-      error: `Episode ${episode} is not available on DesiDub.`,
-    };
-  }
-
-  const servers = await deps.getDesidubServers(match.id).catch(() => []);
-  const filtered = servers.filter((server) =>
-    isTypeMatch(server.type, options.type),
-  );
-
-  if (!filtered.length) {
-    return {
-      provider: "desidub",
-      sources: [],
-      failures: [],
-      error: `No ${options.type} servers found on DesiDub for episode ${episode}.`,
-    };
-  }
-
-  const availableServers = filtered.map((server) => server.name);
-  const results = await mapLimit(filtered, 3, async (server) => {
-    try {
-      const stream = await deps.getDesidubStream(server.sourceId);
-      if (!stream) {
-        return {
-          source: null,
-          failure: {
-            provider: "desidub" as const,
-            server: server.name,
-            error: "Stream resolver returned no source.",
-          },
-        };
-      }
-      return {
-        source: desidubSource(
-          options.baseUrl,
-          server.name,
-          server.type,
-          server.dubGroup ?? null,
-          stream,
-          availableServers,
-        ),
-        failure: null,
-      };
-    } catch (error) {
-      return {
-        source: null,
-        failure: {
-          provider: "desidub" as const,
-          server: server.name,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      };
-    }
-  });
-
-  return {
-    provider: "desidub",
-    sources: results.flatMap((result) => (result.source ? [result.source] : [])),
-    failures: results.flatMap((result) =>
-      result.failure ? [result.failure] : [],
-    ),
-    error: results.some((result) => result.source)
-      ? null
-      : "All DesiDub servers failed to resolve.",
   };
 }
 
@@ -496,44 +348,50 @@ async function loadEpisodeStreams(
   options: StreamOptions,
   deps: StreamDeps,
 ): Promise<StreamResponse["data"]> {
-  const media = await deps.fetchMediaBasic(anilistId);
   const requested: ProviderName[] =
     options.provider === "all"
-      ? ["anikoto", "megaplay", "desidub"]
+      ? ["anikoto", "megaplay"]
       : [options.provider];
 
-  // MegaPlay only needs idMal, which the AniList media payload already has.
-  // Skipping getSiteIds for MegaPlay avoids an extra AniList request and all
-  // title-based provider searches.
-  const needsSiteIds = requested.some((provider) => provider !== "megaplay");
-  const siteIds = needsSiteIds
-    ? await deps
-        .getSiteIds(
-          anilistId,
-          options.provider === "all"
-            ? undefined
-            : (options.provider as ProviderName),
-        )
-        .catch(() => null)
-    : null;
+  // Anikoto resolves streams from the media payload as well as its slug, but
+  // neither read depends on the other, so the AniList media fetch and the
+  // title mapping run together instead of one after the other. MegaPlay only
+  // needs the idMal the media payload already carries, so it never maps.
+  const wantsSiteIds = requested.includes("anikoto");
 
-  const resolutions = await Promise.all(
-    requested.map((provider) => {
-      if (provider === "anikoto") {
-        return resolveAnikoto(siteIds, episode, options, deps);
-      }
-      if (provider === "desidub") {
-        return resolveDesidub(siteIds, episode, options, deps);
-      }
-      return resolveMegaplay(
-        media.idMal ?? siteIds?.malId ?? null,
-        anilistId,
-        episode,
-        options,
-        deps,
-      );
-    }),
-  );
+  const [media, siteIds] = await Promise.all([
+    deps.fetchMediaBasic(anilistId),
+    wantsSiteIds
+      ? deps
+          .getSiteIds(
+            anilistId,
+            options.provider === "all" ? undefined : options.provider,
+          )
+          .catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const malId = media.idMal ?? siteIds?.malId ?? null;
+
+  const [resolutions, skip] = await Promise.all([
+    Promise.all(
+      requested.map((provider) => {
+        if (provider === "anikoto") {
+          return resolveAnikoto(siteIds, episode, options, deps);
+        }
+        return resolveMegaplay(
+          media.idMal ?? siteIds?.malId ?? null,
+          anilistId,
+          episode,
+          options,
+          deps,
+        );
+      }),
+    ),
+    // Skip times are episode-wide (not per server), so one AniSkip lookup is
+    // attached to the response instead of being repeated on every source.
+    deps.getSkipTimes(malId, episode).catch(() => null),
+  ]);
 
   const sources = resolutions.flatMap((resolution) => resolution.sources);
   const failures = resolutions.flatMap((resolution) => resolution.failures);
@@ -548,6 +406,7 @@ async function loadEpisodeStreams(
     anime: mapAnimeSummary(media),
     episode,
     type: options.type,
+    skip: skip ?? { intro: null, outro: null },
     sources,
     failures,
     providers,

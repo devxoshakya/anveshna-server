@@ -112,26 +112,21 @@ export const episodeParamSchema = z.object({
     .describe("Episode number. Decimals are allowed for specials."),
 });
 
-export const providerFilterSchema = z.enum([
-  "anikoto",
-  "megaplay",
-  "desidub",
-  "all",
-]);
+export const providerFilterSchema = z.enum(["anikoto", "megaplay", "all"]);
 
 const probeParam = z
   .enum(["true", "false"])
-  .default("false")
+  .default("true")
   .transform((value) => value === "true")
   .describe(
-    "Probe server lists for the selected provider. Defaults to false so episode lists stay fast; set true when server counts are needed.",
+    "Probe Anikoto server lists. MegaPlay sub/dub availability is always checked. Defaults to true; set false to skip the optional provider probes.",
   );
 
 export const episodeQuerySchema = z.object({
   provider: providerFilterSchema
-    .default("anikoto")
+    .default("megaplay")
     .describe(
-      "Provider to fetch. Defaults to anikoto for the fastest response; pass all to aggregate every provider.",
+      "Extra provider availability to merge. The episode list itself is always MegaPlay-based. Defaults to megaplay; pass all to aggregate every provider.",
     ),
   probe: probeParam,
 });
@@ -144,7 +139,7 @@ export const streamQuerySchema = z.object({
   provider: providerFilterSchema
     .default("anikoto")
     .describe(
-      "Provider to resolve. Defaults to anikoto for the fastest response; pass all to aggregate every provider.",
+      "Provider to resolve. Defaults to anikoto; pass all to aggregate every provider.",
     ),
 });
 

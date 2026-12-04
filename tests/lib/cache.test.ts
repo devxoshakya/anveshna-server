@@ -77,6 +77,33 @@ describe("response cache", () => {
     ]);
   });
 
+  test("uses a TTL computed from the stored value", async () => {
+    const { backend, sets } = fakeBackend();
+    const cache = new ResponseCache({ enabled: true, backend });
+
+    await cache.getOrSet(
+      "episodes:1",
+      (value: { partial: boolean }) => (value.partial ? 30 : 3_600),
+      async () => ({ partial: true }),
+    );
+    await cache.getOrSet(
+      "episodes:2",
+      (value: { partial: boolean }) => (value.partial ? 30 : 3_600),
+      async () => ({ partial: false }),
+    );
+
+    expect(sets.map((set) => set.ttl)).toEqual([30_000, 3_600_000]);
+  });
+
+  test("falls back to one second for an invalid TTL", async () => {
+    const { backend, sets } = fakeBackend();
+    const cache = new ResponseCache({ enabled: true, backend });
+
+    await cache.getOrSet("home", () => 0, async () => ({ ok: true }));
+
+    expect(sets[0].ttl).toBe(1_000);
+  });
+
   test("deduplicates concurrent misses", async () => {
     const { backend } = fakeBackend();
     let loads = 0;

@@ -20,7 +20,6 @@ const episodes: EpisodeListResponse["data"] = {
     totalEpisodes: 28,
     anikoto: { sub: 0, dub: 0, raw: 0 },
     megaplay: { sub: 0, dub: 0, raw: 0 },
-    desidub: { sub: 0, dub: 0, raw: 0 },
   },
 };
 
@@ -29,6 +28,7 @@ const streams: StreamResponse["data"] = {
   anime: mapAnimeSummary(basicMedia),
   episode: 1,
   type: "sub",
+  skip: { intro: null, outro: null },
   sources: [],
   failures: [],
   providers: [],
@@ -59,13 +59,13 @@ describe("anime controller", () => {
       154587,
       { provider: "all", probe: true },
       {
-        getAnimeEpisodes: async (id, options) => {
+        getAnimeEpisodesEntry: async (id, options) => {
           received = {
             id,
             provider: options?.provider ?? "anikoto",
             probe: options?.probe ?? false,
           };
-          return episodes;
+          return { data: episodes, partial: false };
         },
       },
     );
@@ -77,6 +77,20 @@ describe("anime controller", () => {
     });
     expect(body.data.summary.totalEpisodes).toBe(28);
     expect(body.data.provider).toBe("all");
+    expect(body.cacheSeconds).toBe(3_600);
+  });
+
+  test("shortens the episode cache when the metadata is partial", async () => {
+    const body = await getAnimeEpisodesPage(
+      154587,
+      { provider: "megaplay", probe: false },
+      {
+        getAnimeEpisodesEntry: async () => ({ data: episodes, partial: true }),
+      },
+    );
+
+    expect(body.cacheSeconds).toBe(30);
+    expect(body.data.episodes).toEqual([]);
   });
 
   test("forwards stream params, query and base URL", async () => {
@@ -86,7 +100,7 @@ describe("anime controller", () => {
 
     const body = await getAnimeStreamsPage(
       { id: 154587, ep: 1 },
-      { type: "dub", provider: "desidub" },
+      { type: "dub", provider: "anikoto" },
       "https://api.example",
       {
         getEpisodeStreams: async (id, ep, options) => {
@@ -110,7 +124,7 @@ describe("anime controller", () => {
       id: 154587,
       ep: 1,
       type: "dub",
-      provider: "desidub",
+      provider: "anikoto",
       baseUrl: "https://api.example",
     });
     expect(body.data.type).toBe("dub");

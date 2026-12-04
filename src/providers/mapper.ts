@@ -1,10 +1,9 @@
 import { anilistClient } from "./http";
 import { cacheGet, cacheSet } from "./cache";
 import { findAnikotoSlug } from "./anikoto";
-import { findDesidubSlug } from "./desidub";
 import { getMalMetadata } from "./mal";
 
-export type ProviderName = "anikoto" | "megaplay" | "desidub";
+export type ProviderName = "anikoto" | "megaplay";
 
 export type SiteIds = {
   anilistId: number | null;
@@ -13,9 +12,47 @@ export type SiteIds = {
   altTitle: string | null;
   siteIds: {
     anikoto?: string;
-    desidub?: string;
   };
 };
+
+/**
+ * Callers that already fetched the AniList media payload can hand its title and
+ * MAL id over, so the mapper does not have to ask AniList for the same fields a
+ * second time.
+ */
+export type SiteIdHint = {
+  title?: string | null;
+  altTitle?: string | null;
+  malId?: number | null;
+};
+
+/** Build a mapping hint from an AniList media payload. */
+export function siteIdHint(media: {
+  idMal?: number | null;
+  title?: {
+    romaji?: string | null;
+    english?: string | null;
+    native?: string | null;
+    userPreferred?: string | null;
+  } | null;
+}): SiteIdHint {
+  const english = media.title?.english || null;
+  const romaji = media.title?.romaji || null;
+  const title =
+    english ??
+    romaji ??
+    media.title?.userPreferred ??
+    media.title?.native ??
+    null;
+  const altTitle =
+    title && romaji && romaji !== title
+      ? romaji
+      : title && english && english !== title
+        ? english
+        : null;
+
+  return { title, altTitle, malId: media.idMal ?? null };
+}
 
 type AniListTitle = {
   title: string;
@@ -46,44 +83,37 @@ async function fetchAniListTitle(anilistId: number): Promise<AniListTitle> {
   };
 }
 
+/**
+ * Enrich a cached/skeleton mapping with the title-based provider slug. Anikoto
+ * is the only title-based provider; MegaPlay is ID-native and needs no slug.
+ */
 async function enrich(
   result: SiteIds,
   source?: ProviderName,
 ): Promise<SiteIds> {
   if (result.title === "Unknown") return result;
+  if (source === "megaplay" || result.siteIds.anikoto) return result;
 
-  const needAnikoto = !source || source === "anikoto";
-  const needDesidub = !source || source === "desidub";
-
-  if (needAnikoto && !result.siteIds.anikoto) {
-    result.siteIds.anikoto =
-      (await findAnikotoSlug(result.title).catch(() => null)) ??
-      (result.altTitle
-        ? await findAnikotoSlug(result.altTitle).catch(() => null)
-        : null) ??
-      undefined;
-  }
-
-  if (needDesidub && !result.siteIds.desidub) {
-    result.siteIds.desidub =
-      (await findDesidubSlug(result.title).catch(() => null)) ??
-      (result.altTitle
-        ? await findDesidubSlug(result.altTitle).catch(() => null)
-        : null) ??
-      undefined;
-  }
+  // The alternate title is only worth a request when the primary one missed.
+  const slug =
+    (await findAnikotoSlug(result.title).catch(() => null)) ??
+    (result.altTitle
+      ? await findAnikotoSlug(result.altTitle).catch(() => null)
+      : null);
+  if (slug) result.siteIds.anikoto = slug;
 
   return result;
 }
 
 /**
  * Resolve an AniList ID to the IDs/titles used by the streaming providers.
- * Anikoto and DesiDub are title-based, so this is the one mapping step that
- * cannot be avoided. MegaPlay is ID-native and needs no slug.
+ * Anikoto is title-based, so this is the one mapping step that cannot be
+ * avoided. MegaPlay is ID-native and needs no slug.
  */
 export async function getSiteIds(
   anilistId: number,
   source?: ProviderName,
+  hint?: SiteIdHint,
 ): Promise<SiteIds | null> {
   if (!Number.isInteger(anilistId) || anilistId <= 0) return null;
 
@@ -93,11 +123,17 @@ export async function getSiteIds(
     return enrich(cached, source);
   }
 
-  const info = await fetchAniListTitle(anilistId).catch(() => ({
-    title: "Unknown",
-    altTitle: null,
-    malId: null,
-  }));
+  const info = hint?.title
+    ? {
+        title: hint.title,
+        altTitle: hint.altTitle ?? null,
+        malId: hint.malId ?? null,
+      }
+    : await fetchAniListTitle(anilistId).catch(() => ({
+        title: "Unknown",
+        altTitle: null,
+        malId: null,
+      }));
 
   const result: SiteIds = {
     anilistId,

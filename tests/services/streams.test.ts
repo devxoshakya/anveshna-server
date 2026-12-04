@@ -8,9 +8,6 @@ import {
   anikotoServers,
   anikotoStream,
   basicMedia,
-  desidubEpisodes,
-  desidubServers,
-  desidubStream,
   megaplayStream,
   siteIds,
 } from "../fixtures";
@@ -24,15 +21,43 @@ function deps(overrides: Partial<StreamDeps> = {}): StreamDeps {
     getAnikotoEpisodes: async () => anikotoEpisodes,
     getAnikotoServers: async () => anikotoServers,
     getAnikotoEmbedUrl: async () => anikotoStream,
-    getDesidubEpisodes: async () => desidubEpisodes,
-    getDesidubServers: async () => desidubServers,
-    getDesidubStream: async () => desidubStream,
     getMegaPlayStream: async () => megaplayStream,
+    getSkipTimes: async () => null,
     ...overrides,
   };
 }
 
 describe("getEpisodeStreams", () => {
+  test("attaches AniSkip intro/outro times to the response", async () => {
+    const result = await getEpisodeStreams(
+      154587,
+      1,
+      { type: "sub", provider: "anikoto", baseUrl },
+      deps({
+        getSkipTimes: async () => ({
+          intro: { start: 3.2, end: 93.2 },
+          outro: { start: 1417.1, end: 1507.1 },
+        }),
+      }),
+    );
+
+    expect(result.skip).toEqual({
+      intro: { start: 3.2, end: 93.2 },
+      outro: { start: 1417.1, end: 1507.1 },
+    });
+  });
+
+  test("returns null skip times when AniSkip has no entry", async () => {
+    const result = await getEpisodeStreams(
+      154587,
+      1,
+      { type: "sub", provider: "anikoto", baseUrl },
+      deps(),
+    );
+
+    expect(result.skip).toEqual({ intro: null, outro: null });
+  });
+
   test("resolves every matching Anikoto server and proxies its assets", async () => {
     const result = await getEpisodeStreams(
       154587,
@@ -70,16 +95,15 @@ describe("getEpisodeStreams", () => {
       deps(),
     );
 
-    expect(result.sources).toHaveLength(8);
+    expect(result.sources).toHaveLength(6);
     expect(result.providers.map((provider) => provider.provider)).toEqual([
       "anikoto",
       "megaplay",
-      "desidub",
     ]);
     expect(result.sources.some((source) => source.type === "raw")).toBe(true);
     expect(
-      result.sources.find((source) => source.provider === "desidub")?.dubGroup,
-    ).toBe("Hindi");
+      result.sources.filter((source) => source.provider === "megaplay"),
+    ).toHaveLength(3);
   });
 
   test("keeps per-server failures out of the top-level response", async () => {
@@ -129,37 +153,9 @@ describe("getEpisodeStreams", () => {
       available: false,
       error: "Not indexed on Anikoto.",
     });
-    expect(result.providers.find((p) => p.provider === "desidub")).toMatchObject({
-      available: false,
-      error: "Not indexed on DesiDub.",
-    });
     expect(result.providers.find((p) => p.provider === "megaplay")).toMatchObject({
       available: true,
     });
-  });
-
-  test("returns MP4 sources and their proxy URL", async () => {
-    const result = await getEpisodeStreams(
-      154587,
-      1,
-      { type: "dub", provider: "desidub", baseUrl },
-      deps({
-        getDesidubStream: async () => ({ ...desidubStream, m3u8: null }),
-      }),
-    );
-
-    expect(result.sources).toHaveLength(2);
-    expect(result.sources[0].playbackMode).toBe("mp4");
-    expect(result.sources[0].mp4).toBe("https://cdn.example/hindi.mp4");
-    expect(result.sources[0].mp4ProxyUrl).toBe(
-      "https://api.example/api/proxy/video?url=https%3A%2F%2Fcdn.example%2Fhindi.mp4&ref=https%3A%2F%2Fdesidub.example%2F",
-    );
-    expect(result.sources[0].audioTracks[0].proxyUrl).toContain(
-      "https://api.example/api/proxy/hls?url=",
-    );
-    expect(result.sources[0].qualities[0].proxyUrl).toContain(
-      "https://api.example/api/proxy/hls?url=",
-    );
   });
 
   test("rejects decimal episode numbers for MegaPlay", async () => {

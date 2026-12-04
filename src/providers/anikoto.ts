@@ -238,6 +238,17 @@ export async function findAnikotoSlug(title: string): Promise<string | null> {
   for (const variant of variants) {
     const results = await searchAnikoto(variant).catch(() => []);
     allResults.push(...results);
+    // The variants are near-identical spellings of one title. An exact match on
+    // the first variant is what the final scoring would pick anyway, so skip
+    // the remaining searches instead of paying a round trip for each.
+    const strong = results.some((result) => {
+      const score = Math.max(
+        scoreTitle(title, result.title),
+        result.japaneseTitle ? scoreTitle(title, result.japaneseTitle) : 0,
+      );
+      return score >= 95;
+    });
+    if (strong) break;
   }
 
   const unique = Array.from(new Map(allResults.map((result) => [result.slug, result])).values());
@@ -490,8 +501,14 @@ function looksLikeServerCode(s: string): boolean {
 }
 
 // ── Kiwi Mapper ──────────────────────────────────────────────
-async function resolveKiwi(malId: string, epNum: string, timestamp: string, type: 'sub' | 'dub'): Promise<AnikotoStream | null> {
-  for (const mapperBase of KIWI_MAPPER_URLS) {
+async function resolveKiwiMirror(
+  mapperBase: string,
+  malId: string,
+  epNum: string,
+  timestamp: string,
+  type: 'sub' | 'dub',
+): Promise<AnikotoStream | null> {
+  {
     try {
       const mapperUrl = `${mapperBase}/${encodeURIComponent(malId)}/${encodeURIComponent(epNum)}/${encodeURIComponent(timestamp)}`;
       const { data } = await axios.get(mapperUrl, {
@@ -500,7 +517,7 @@ async function resolveKiwi(malId: string, epNum: string, timestamp: string, type
       });
       if (!data || typeof data !== 'object') {
         log(`kiwi: ${mapperBase} returned non-object`, data);
-        continue;
+        return null;
       }
 
       let serverCode: string | null = null;
@@ -573,10 +590,29 @@ async function resolveKiwi(malId: string, epNum: string, timestamp: string, type
       }
     } catch (err) {
       log(`kiwi: ${mapperBase} threw`, errInfo(err));
+      return null;
     }
+
+    return null;
   }
-  log('kiwi: all mapper mirrors failed');
-  return null;
+}
+
+/**
+ * Kiwi exposes the same payload from a couple of mirror hosts. Race them
+ * instead of paying a full 8s timeout on a dead mirror before trying the next
+ * one, which used to make every Kiwi source cost two sequential timeouts.
+ */
+async function resolveKiwi(malId: string, epNum: string, timestamp: string, type: 'sub' | 'dub'): Promise<AnikotoStream | null> {
+  const attempts = await Promise.all(
+    KIWI_MAPPER_URLS.map((mapperBase) =>
+      resolveKiwiMirror(mapperBase, malId, epNum, timestamp, type),
+    ),
+  );
+  const stream = attempts.find(
+    (result): result is AnikotoStream => result !== null,
+  );
+  if (!stream) log('kiwi: all mapper mirrors failed');
+  return stream ?? null;
 }
 
 // ── Vidstream / VidPlay (domain2_url + save_data.php pattern) ──

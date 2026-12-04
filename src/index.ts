@@ -46,7 +46,7 @@ app.get(
         title: "Anveshna API",
         version: "2.0.0",
         description:
-          "Read-only AniList metadata plus Anikoto, MegaPlay and DesiDub streaming aggregation for the Anveshna UI. List endpoints return { data, pagination }; errors return { error: { code, message } }.",
+          "Read-only AniList metadata plus Anikoto and MegaPlay streaming aggregation for the Anveshna UI. List endpoints return { data, pagination }; errors return { error: { code, message } }.",
       },
       tags: [
         {

@@ -18,16 +18,3 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-
-  # Optional Cloudflare challenge solver for DesiDub. This container is large
-  # (Chromium); the API image itself stays small because FlareSolverr is a
-  # separate service. Start it with:
-  #   docker compose --profile desidub up -d
-  # after setting FLARESOLVERR_URL=http://flaresolverr:8191 in .env.
-  flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
-    profiles: ["desidub"]
-    restart: unless-stopped
-    environment:
-      LOG_LEVEL: info
-      TZ: UTC

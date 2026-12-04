@@ -64,7 +64,7 @@ animeRoutes.get(
     tags: ["Anime"],
     summary: "Get an episode list",
     description:
-      "Fetch one provider at a time by default (anikoto) so the response stays fast. Every episode number is merged with AniList titles/thumbnails and the selected provider's availability. Pass provider=all to aggregate Anikoto, MegaPlay and DesiDub. Server counts are only probed with probe=true (up to 50 episodes).",
+      "The list is built from MegaPlay's AniList/MAL episode range (1..N) but only contains episodes that have aired; a show airing today is included only once TMDB has a still and a real title. Each episode is enriched with MAL/TMDB metadata: title, description, ISO release date, high-quality thumbnail, filler/recap and MegaPlay sub/dub availability. provider selects extra Anikoto availability to merge (megaplay by default). Probes are capped at 50 episodes; pass probe=false to skip the optional Anikoto server probes.",
     responses: {
       200: {
         description: "Merged episode list",
@@ -91,13 +91,17 @@ animeRoutes.get(
   validateParams(animeIdParamSchema),
   validateQuery(episodeQuerySchema),
   async (c) => {
-    c.header("Cache-Control", "public, max-age=3600, s-maxage=3600");
-    return c.json(
-      await getAnimeEpisodesPage(
-        c.req.valid("param").id,
-        c.req.valid("query"),
-      ),
+    const page = await getAnimeEpisodesPage(
+      c.req.valid("param").id,
+      c.req.valid("query"),
     );
+    // A payload with incomplete TMDB metadata is cached for 30 seconds, not an
+    // hour, so the browser retries once the upstream recovers.
+    c.header(
+      "Cache-Control",
+      `public, max-age=${page.cacheSeconds}, s-maxage=${page.cacheSeconds}`,
+    );
+    return c.json({ data: page.data });
   },
 );
 
@@ -107,7 +111,7 @@ animeRoutes.get(
     tags: ["Streaming"],
     summary: "Get stream sources for one episode",
     description:
-      "Resolves one provider by default (anikoto) and returns its HLS/MP4/iframe sources with proxied playlists, subtitles, audio tracks and qualities. Pass provider=all to aggregate Anikoto, MegaPlay and DesiDub. Failed servers are returned separately instead of failing the whole request.",
+      "Resolves one provider (anikoto by default) and returns its HLS/MP4/iframe sources with proxied playlists, subtitles, audio tracks and qualities. The response includes AniSkip intro/outro skip times for the episode. Pass provider=all to aggregate Anikoto and MegaPlay. Failed servers are returned separately instead of failing the whole request.",
     responses: {
       200: {
         description: "Aggregated streams",

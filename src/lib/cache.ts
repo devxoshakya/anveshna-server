@@ -91,9 +91,14 @@ export class ResponseCache {
     return this.enabled;
   }
 
+  /**
+   * `ttlSeconds` may be a function so a loader can report that its value is
+   * only partially complete (for example episode metadata whose upstream
+   * lookup failed) and have it cached briefly instead of for the full TTL.
+   */
   async getOrSet<T>(
     key: string,
-    ttlSeconds: number,
+    ttlSeconds: number | ((value: T) => number),
     loader: () => Promise<T>,
   ): Promise<T> {
     if (!this.enabled) return loader();
@@ -123,14 +128,14 @@ export class ResponseCache {
 
   private async load<T>(
     key: string,
-    ttlSeconds: number,
+    ttl: number | ((value: T) => number),
     loader: () => Promise<T>,
   ): Promise<T> {
     if (this.backend) {
       try {
         const remote = await this.backend.get<T>(key);
         if (remote !== undefined) {
-          this.setMemory(key, remote, ttlSeconds);
+          this.setMemory(key, remote, resolveTtl(ttl, remote));
           return remote;
         }
       } catch (error) {
@@ -139,6 +144,7 @@ export class ResponseCache {
     }
 
     const value = await loader();
+    const ttlSeconds = resolveTtl(ttl, value);
     this.setMemory(key, value, ttlSeconds);
 
     if (this.backend) {
@@ -192,6 +198,14 @@ export class ResponseCache {
       errorMessage(error),
     );
   }
+}
+
+function resolveTtl<T>(
+  ttl: number | ((value: T) => number),
+  value: T,
+): number {
+  const seconds = typeof ttl === "function" ? ttl(value) : ttl;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 1;
 }
 
 export const responseCache = new ResponseCache();

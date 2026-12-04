@@ -5,12 +5,17 @@ import {
   getAnikotoServers,
   type AnikotoEpisode,
 } from "../providers/anikoto";
+import { getSiteIds, siteIdHint, type ProviderName } from "../providers/mapper";
+import { getMalEpisodes, getMalMetadata, type MalEpisode } from "../providers/mal";
 import {
-  getDesidubEpisodes,
-  getDesidubServers,
-  type DesidubEpisode,
-} from "../providers/desidub";
-import { getSiteIds, type ProviderName } from "../providers/mapper";
+  getMegaPlayEpisodeAvailability,
+  type MegaPlayAvailability,
+} from "../providers/megaplay";
+import {
+  lookupTmdbEpisode,
+  type TmdbEpisodeData,
+  type TmdbEpisodeLookupResult,
+} from "../providers/tmdb";
 import type { EpisodeListResponse } from "../schemas/episodes";
 import { fetchMediaBasic, type AniListMediaBasic } from "./anilist";
 
@@ -29,45 +34,90 @@ export type EpisodeDeps = {
   fetchMediaBasic: typeof fetchMediaBasic;
   getSiteIds: typeof getSiteIds;
   getAnikotoEpisodes: typeof getAnikotoEpisodes;
-  getDesidubEpisodes: typeof getDesidubEpisodes;
   getAnikotoServers: typeof getAnikotoServers;
-  getDesidubServers: typeof getDesidubServers;
+  getMalMetadata: typeof getMalMetadata;
+  getMalEpisodes: typeof getMalEpisodes;
+  lookupTmdbEpisode: typeof lookupTmdbEpisode;
+  getMegaPlayEpisodeAvailability: typeof getMegaPlayEpisodeAvailability;
 };
 
 const defaultDeps: EpisodeDeps = {
   fetchMediaBasic,
   getSiteIds,
   getAnikotoEpisodes,
-  getDesidubEpisodes,
   getAnikotoServers,
-  getDesidubServers,
-};
-
-type ProbeResult = {
-  servers: { sub: number; dub: number; raw: number } | null;
-  dubGroups: string[];
+  getMalMetadata,
+  getMalEpisodes,
+  lookupTmdbEpisode,
+  getMegaPlayEpisodeAvailability,
 };
 
 type EpisodeBucket = {
   number: number;
   anikoto?: AnikotoEpisode;
-  desidub?: DesidubEpisode;
-  megaplay: boolean;
+  megaplay: MegaPlayAvailability | null;
   streamingTitle: string | null;
   streamingThumbnail: string | null;
 };
 
 const GENERIC_TITLE = /^Episode\s+\d+(?:\.\d+)?$/i;
+const PROVIDER_PROBE_LIMIT = 50;
+const METADATA_LIMIT = 100;
+/** Network fan-out for the per-episode TMDB/MegaPlay/Anikoto lookups. */
+const PROBE_CONCURRENCY = 6;
+/** TMDB drops connections when a single request fans out too far. */
+const TMDB_CONCURRENCY = 4;
+/** A payload built while TMDB was failing is cached briefly, not for an hour. */
+const PARTIAL_PAYLOAD_TTL = 30;
 
 function isUsefulTitle(title: string | null | undefined): title is string {
   return Boolean(title && title.trim() && !GENERIC_TITLE.test(title.trim()));
 }
 
-function pickTitle(bucket: EpisodeBucket): string {
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isoDate(value: string | null | undefined): string | null {
+  return value && ISO_DATE.test(value) ? value : null;
+}
+
+/**
+ * Whether an episode belongs in the response.
+ *
+ * Only episodes that have aired are listed: a known air date must not be in
+ * the future, and an episode without a date is still aired when AniList's
+ * `nextAiringEpisode` says its number has passed. An episode airing today is
+ * hidden until TMDB has a still and a real title, otherwise the UI renders a
+ * broken card for an episode the providers have not indexed yet.
+ */
+export function isEpisodeVisible(
+  episode: {
+    number: number;
+    aired: string | null;
+    title: string | null;
+    thumbnail: string | null;
+  },
+  airedCount: number,
+  today: string,
+): boolean {
+  const aired = isoDate(episode.aired);
+  const hasAired = aired ? aired <= today : episode.number <= airedCount;
+  if (!hasAired) return false;
+  if (aired === today) {
+    return Boolean(episode.thumbnail) && isUsefulTitle(episode.title);
+  }
+  return true;
+}
+
+function pickTitle(
+  bucket: EpisodeBucket,
+  tmdb: TmdbEpisodeData | null,
+  mal: MalEpisode | null,
+): string {
   return (
+    tmdb?.title ||
+    mal?.title ||
     bucket.streamingTitle ||
     (isUsefulTitle(bucket.anikoto?.title) && bucket.anikoto.title) ||
-    (isUsefulTitle(bucket.desidub?.title) && bucket.desidub.title) ||
     `Episode ${bucket.number}`
   );
 }
@@ -93,82 +143,31 @@ async function mapLimit<T, R>(
   return results;
 }
 
-function emptyProbe(): ProbeResult {
-  return { servers: null, dubGroups: [] };
-}
-
 function emptyAvailability() {
   return {
     available: false,
     episodeId: null,
     servers: null,
-    dubGroups: [] as string[],
   };
 }
 
-async function probeServers(
-  bucket: EpisodeBucket,
-  deps: EpisodeDeps,
-  scope: { anikoto: boolean; desidub: boolean },
-): Promise<{ anikoto: ProbeResult; desidub: ProbeResult }> {
-  const [anikotoServers, desidubServers] = await Promise.all([
-    scope.anikoto && bucket.anikoto
-      ? deps.getAnikotoServers(bucket.anikoto.id).catch(() => [])
-      : Promise.resolve([]),
-    scope.desidub && bucket.desidub
-      ? deps.getDesidubServers(bucket.desidub.id).catch(() => [])
-      : Promise.resolve([]),
-  ]);
-
-  const anikoto: ProbeResult =
-    scope.anikoto && bucket.anikoto
-      ? {
-          servers: {
-            sub: anikotoServers.filter((server) => server.type === "sub")
-              .length,
-            dub: anikotoServers.filter((server) => server.type === "dub")
-              .length,
-            raw: anikotoServers.filter((server) => server.type === "raw")
-              .length,
-          },
-          dubGroups: [],
-        }
-      : emptyProbe();
-
-  const desidub: ProbeResult =
-    scope.desidub && bucket.desidub
-      ? {
-          servers: {
-            sub: desidubServers.filter((server) => server.type === "sub")
-              .length,
-            dub: desidubServers.filter((server) => server.type === "dub")
-              .length,
-            raw: desidubServers.filter((server) => server.type === "raw")
-              .length,
-          },
-          dubGroups: Array.from(
-            new Set(
-              desidubServers
-                .map((server) => server.dubGroup)
-                .filter((group): group is string => Boolean(group)),
-            ),
-          ),
-        }
-      : emptyProbe();
-
-  return { anikoto, desidub };
+function serverCounts(servers: Array<{ type: "sub" | "dub" | "raw" }>) {
+  return {
+    sub: servers.filter((server) => server.type === "sub").length,
+    dub: servers.filter((server) => server.type === "dub").length,
+    raw: servers.filter((server) => server.type === "raw").length,
+  };
 }
 
-function totalFrom(media: AniListMediaBasic, episodes: EpisodeBucket[]): number {
-  const providerMax = episodes.reduce(
-    (max, episode) => Math.max(max, episode.number),
-    0,
-  );
-  const airingMax = media.nextAiringEpisode
-    ? media.nextAiringEpisode.episode - 1
-    : 0;
-
-  return Math.max(media.episodes ?? 0, providerMax, airingMax);
+async function probeAnikotoServers(
+  bucket: EpisodeBucket,
+  deps: EpisodeDeps,
+): Promise<{ sub: number; dub: number; raw: number } | null> {
+  if (!bucket.anikoto) return null;
+  const servers = await deps
+    .getAnikotoServers(bucket.anikoto.id)
+    .catch(() => []);
+  return serverCounts(servers);
 }
 
 /**
@@ -192,51 +191,120 @@ function airedTotal(media: AniListMediaBasic): number {
   return airingMax ?? media.episodes ?? 0;
 }
 
+/**
+ * MegaPlay serves AniList/MAL-numbered episodes 1..N, so the list length is
+ * the count MegaPlay can address. MAL's episode list is the closest published
+ * count; AniList's planned count and any provider maximum are merged in so a
+ * stale MAL total never truncates the list.
+ */
+function episodeTotal(
+  media: AniListMediaBasic,
+  malTotal: number | null,
+  malEpisodeCount: number,
+  providerMax: number,
+): number | null {
+  const aired = media.nextAiringEpisode
+    ? Math.max(media.nextAiringEpisode.episode - 1, 0)
+    : 0;
+  const total = Math.max(
+    malTotal ?? 0,
+    media.episodes ?? 0,
+    malEpisodeCount,
+    providerMax,
+    aired,
+  );
+  return total > 0 ? total : null;
+}
+
+export type EpisodePayload = {
+  data: EpisodeListResponse["data"];
+  /** At least one TMDB lookup failed transiently while this was built. */
+  partial: boolean;
+};
+
+/**
+ * Episode list plus whether its metadata is complete. Routes use the flag to
+ * shorten the response `Cache-Control`, so a payload built while TMDB was
+ * failing is not given the full hour of browser/CDN caching.
+ */
+export async function getAnimeEpisodesEntry(
+  anilistId: number,
+  options: EpisodeOptions = {},
+  deps: EpisodeDeps = defaultDeps,
+): Promise<EpisodePayload> {
+  const provider = options.provider ?? "megaplay";
+  const probe = options.probe ?? true;
+
+  // The version prefix keeps entries built under older list rules (and the
+  // older payload shape) out of the persistent cache: v2 added the partial
+  // metadata flag, v3 hides unaired episodes.
+  return responseCache.getOrSet(
+    cacheKey(`episodes:v3:${anilistId}`, { provider, probe }),
+    (value: EpisodePayload) =>
+      value.partial ? PARTIAL_PAYLOAD_TTL : CACHE_TTL.episodes,
+    () => loadAnimeEpisodes(anilistId, provider, probe, deps),
+  );
+}
+
 export async function getAnimeEpisodes(
   anilistId: number,
   options: EpisodeOptions = {},
   deps: EpisodeDeps = defaultDeps,
 ): Promise<EpisodeListResponse["data"]> {
-  const provider = options.provider ?? "anikoto";
-  const probe = options.probe ?? false;
-
-  return responseCache.getOrSet(
-    cacheKey(`episodes:${anilistId}`, { provider, probe }),
-    CACHE_TTL.episodes,
-    () => loadAnimeEpisodes(anilistId, provider, probe, deps),
-  );
+  return (await getAnimeEpisodesEntry(anilistId, options, deps)).data;
 }
 
-async function loadAnimeEpisodes(
+/** Exported so tests can inspect the partial flag the response cache stores. */
+export async function loadAnimeEpisodes(
   anilistId: number,
   provider: ProviderName | "all",
   probe: boolean,
-  deps: EpisodeDeps,
-): Promise<EpisodeListResponse["data"]> {
+  deps: EpisodeDeps = defaultDeps,
+): Promise<EpisodePayload> {
   const media = await deps.fetchMediaBasic(anilistId);
   const wantsAll = provider === "all";
   const wantsAnikoto = wantsAll || provider === "anikoto";
-  const wantsMegaplay = wantsAll || provider === "megaplay";
-  const wantsDesidub = wantsAll || provider === "desidub";
+  const malId = media.idMal ?? null;
 
-  // MegaPlay is AniList/MAL-ID native. Skip the title-based provider mapping
-  // entirely when it is the only provider requested.
-  const siteIds =
-    wantsAnikoto || wantsDesidub
-      ? await deps.getSiteIds(
-          anilistId,
-          wantsAll ? undefined : (provider as ProviderName),
-        )
-      : null;
+  const aired = airedTotal(media);
+  // MegaPlay availability only needs the media payload, so its probes start
+  // with the mapping/MAL stage instead of waiting for the provider episode
+  // lists. Every bucket 1..N exists once `total` is known, so the first
+  // `PROVIDER_PROBE_LIMIT` aired episodes are exactly 1..min(aired, limit).
+  const megaplayProbeNumbers = Array.from(
+    { length: Math.min(aired, PROVIDER_PROBE_LIMIT) },
+    (_, index) => index + 1,
+  );
+  const megaplayProbes = mapLimit(
+    megaplayProbeNumbers,
+    PROBE_CONCURRENCY,
+    (number) =>
+      deps
+        .getMegaPlayEpisodeAvailability(malId, anilistId, number)
+        .catch(() => null),
+  );
 
-  const [anikotoEpisodes, desidubEpisodes] = await Promise.all([
-    wantsAnikoto && siteIds?.siteIds.anikoto
-      ? deps.getAnikotoEpisodes(siteIds.siteIds.anikoto).catch(() => [])
-      : Promise.resolve([] as ProviderEpisode[]),
-    wantsDesidub && siteIds?.siteIds.desidub
-      ? deps.getDesidubEpisodes(siteIds.siteIds.desidub).catch(() => [])
-      : Promise.resolve([] as ProviderEpisode[]),
+  // Anikoto is the only title-based provider left, so the mapping is skipped
+  // entirely for a MegaPlay-only list.
+  const [siteIds, malMeta, malEpisodeRows] = await Promise.all([
+    wantsAnikoto
+      ? deps
+          .getSiteIds(
+            anilistId,
+            wantsAll ? undefined : (provider as ProviderName),
+            // The media payload already carries the title and MAL id.
+            siteIdHint(media),
+          )
+          .catch(() => null)
+      : Promise.resolve(null),
+    malId ? deps.getMalMetadata(malId).catch(() => null) : Promise.resolve(null),
+    malId ? deps.getMalEpisodes(malId).catch(() => []) : Promise.resolve([]),
   ]);
+
+  const anikotoEpisodes: ProviderEpisode[] =
+    wantsAnikoto && siteIds?.siteIds.anikoto
+      ? await deps.getAnikotoEpisodes(siteIds.siteIds.anikoto).catch(() => [])
+      : [];
 
   const buckets = new Map<number, EpisodeBucket>();
 
@@ -247,7 +315,7 @@ async function loadAnimeEpisodes(
     const streaming = media.streamingEpisodes?.[Math.round(number) - 1];
     const bucket: EpisodeBucket = {
       number,
-      megaplay: false,
+      megaplay: null,
       streamingTitle: streaming?.title?.trim() || null,
       streamingThumbnail: streaming?.thumbnail ?? null,
     };
@@ -255,101 +323,130 @@ async function loadAnimeEpisodes(
     return bucket;
   };
 
-  for (const episode of anikotoEpisodes) getBucket(episode.num).anikoto = episode;
-  for (const episode of desidubEpisodes) getBucket(episode.num).desidub = episode;
+  for (const episode of anikotoEpisodes) {
+    if (Number.isInteger(episode.num)) getBucket(episode.num).anikoto = episode;
+  }
 
-  const knownTotal = totalFrom(media, [...buckets.values()]);
-  const total = media.episodes ?? (knownTotal > 0 ? knownTotal : null);
-  const aired = airedTotal(media);
+  const providerMax = Math.max(0, ...anikotoEpisodes.map((episode) => episode.num));
+  const total = episodeTotal(
+    media,
+    malMeta?.episodes ?? null,
+    malEpisodeRows.length,
+    providerMax,
+  );
 
-  if (wantsMegaplay) {
-    for (let number = 1; number <= (knownTotal || 0); number += 1) {
-      getBucket(number).megaplay = number <= aired;
-    }
+  if (total) {
+    for (let number = 1; number <= total; number += 1) getBucket(number);
   }
 
   const ordered = [...buckets.values()].sort((a, b) => a.number - b.number);
 
-  // Probing server lists is the expensive part. Only probe the provider that
-  // was actually requested, and keep a hard ceiling so a 1000-episode show
-  // cannot turn one request into hundreds of scrapes.
-  const canProbe = wantsAnikoto || wantsDesidub;
-  const shouldProbe = probe && canProbe;
-  const probeLength = shouldProbe ? Math.min(ordered.length, 50) : 0;
-  const probes = await mapLimit(
-    ordered.slice(0, probeLength),
-    4,
-    (bucket) =>
-      probeServers(bucket, deps, {
-        anikoto: wantsAnikoto,
-        desidub: wantsDesidub,
-      }),
+  // AniList entries are per-season, so the entry's year identifies which TMDB
+  // season it is when the title carries no season marker.
+  const seasonYear = media.startDate?.year ?? media.seasonYear ?? null;
+  const animeTitle =
+    media.title?.english ||
+    media.title?.romaji ||
+    media.title?.userPreferred ||
+    media.title?.native;
+
+  // Probing Anikoto server lists is the expensive part, so only the episodes
+  // that were actually requested are probed, with a hard ceiling.
+  const probeLength = probe && wantsAnikoto ? Math.min(ordered.length, 50) : 0;
+
+  // TMDB metadata, the Anikoto server probes and the MegaPlay probes (started
+  // above) are independent of each other and run together.
+  const [megaplayAvailability, tmdbRows, probes] = await Promise.all([
+    megaplayProbes,
+    mapLimit(ordered.slice(0, METADATA_LIMIT), TMDB_CONCURRENCY, (bucket) =>
+      deps
+        .lookupTmdbEpisode(animeTitle, bucket.number, seasonYear)
+        .catch(
+          (): TmdbEpisodeLookupResult => ({ data: null, transient: true }),
+        ),
+    ),
+    mapLimit(ordered.slice(0, probeLength), PROBE_CONCURRENCY, (bucket) =>
+      probeAnikotoServers(bucket, deps),
+    ),
+  ]);
+
+  megaplayProbeNumbers.forEach((number, index) => {
+    const bucket = buckets.get(number);
+    if (bucket) bucket.megaplay = megaplayAvailability[index] ?? null;
+  });
+
+  const tmdbByNumber = new Map<number, TmdbEpisodeData | null>();
+  let partial = false;
+  ordered.slice(0, METADATA_LIMIT).forEach((bucket, index) => {
+    const row = tmdbRows[index] ?? null;
+    if (row?.transient) partial = true;
+    tmdbByNumber.set(bucket.number, row?.data ?? null);
+  });
+  const malByNumber = new Map(
+    malEpisodeRows.map((episode) => [episode.number, episode]),
   );
 
-  const episodes = ordered.map((bucket, index) => {
-    const probeResult = probes[index];
-    const megaplayAvailable = wantsMegaplay && bucket.megaplay;
+  const built = ordered.map((bucket, index) => {
+    const anikotoProbe = wantsAnikoto ? probes[index] : null;
+    const tmdb = tmdbByNumber.get(bucket.number) ?? null;
+    const malRow = malByNumber.get(bucket.number) ?? null;
 
-    const anikotoProbe = wantsAnikoto
-      ? (probeResult?.anikoto ?? emptyProbe())
-      : emptyProbe();
-    const desidubProbe = wantsDesidub
-      ? (probeResult?.desidub ?? emptyProbe())
-      : emptyProbe();
+    const megaplayAvailable =
+      bucket.number <= aired &&
+      (bucket.megaplay
+        ? bucket.megaplay.sub || bucket.megaplay.dub
+        : true);
+    const megaplayServers = bucket.megaplay
+      ? {
+          sub: bucket.megaplay.sub ? 1 : 0,
+          dub: bucket.megaplay.dub ? 1 : 0,
+          raw: 0,
+        }
+      : null;
 
     return {
       number: bucket.number,
-      title: pickTitle(bucket),
+      title: pickTitle(bucket, tmdb, malRow),
+      description: tmdb?.description ?? null,
       titles: {
         anikoto: wantsAnikoto ? (bucket.anikoto?.title ?? null) : null,
-        desidub: wantsDesidub ? (bucket.desidub?.title ?? null) : null,
-        megaplay: megaplayAvailable ? `Episode ${bucket.number}` : null,
+        megaplay: null,
       },
-      thumbnail: bucket.streamingThumbnail,
-      aired: null,
+      thumbnail: tmdb?.thumbnail ?? bucket.streamingThumbnail,
+      aired: tmdb?.aired ?? malRow?.aired ?? null,
       duration: media.duration ?? null,
-      filler: false,
-      recap: false,
+      filler: malRow?.filler ?? false,
+      recap: malRow?.recap ?? false,
       providers: {
         anikoto: wantsAnikoto
           ? {
               available: Boolean(bucket.anikoto),
               episodeId: bucket.anikoto?.id ?? null,
-              servers: anikotoProbe.servers,
-              dubGroups: anikotoProbe.dubGroups,
+              servers: anikotoProbe ?? null,
             }
           : emptyAvailability(),
-        megaplay: wantsMegaplay
-          ? {
-              available: megaplayAvailable,
-              episodeId: megaplayAvailable ? String(bucket.number) : null,
-              servers: megaplayAvailable
-                ? { sub: 1, dub: 1, raw: 0 }
-                : null,
-              dubGroups: [],
-            }
-          : emptyAvailability(),
-        desidub: wantsDesidub
-          ? {
-              available: Boolean(bucket.desidub),
-              episodeId: bucket.desidub?.id ?? null,
-              servers: desidubProbe.servers,
-              dubGroups: desidubProbe.dubGroups,
-            }
-          : emptyAvailability(),
+        megaplay: {
+          available: megaplayAvailable,
+          episodeId: megaplayAvailable ? String(bucket.number) : null,
+          servers: megaplayAvailable ? megaplayServers : null,
+        },
       },
     };
   });
+
+  const today = new Date().toISOString().slice(0, 10);
+  const episodes = built.filter((episode) =>
+    isEpisodeVisible(episode, aired, today),
+  );
 
   const summary = {
     totalEpisodes: total,
     anikoto: { sub: 0, dub: 0, raw: 0 },
     megaplay: { sub: 0, dub: 0, raw: 0 },
-    desidub: { sub: 0, dub: 0, raw: 0 },
   };
 
   for (const episode of episodes) {
-    for (const providerName of ["anikoto", "megaplay", "desidub"] as const) {
+    for (const providerName of ["anikoto", "megaplay"] as const) {
       const servers = episode.providers[providerName].servers;
       if (!servers) continue;
       if (servers.sub > 0) summary[providerName].sub += 1;
@@ -359,10 +456,13 @@ async function loadAnimeEpisodes(
   }
 
   return {
-    provider,
-    probed: shouldProbe,
-    anime: mapAnimeSummary(media),
-    episodes,
-    summary,
+    partial,
+    data: {
+      provider,
+      probed: probe,
+      anime: mapAnimeSummary(media),
+      episodes,
+      summary,
+    },
   };
 }

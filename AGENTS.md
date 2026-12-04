@@ -6,15 +6,19 @@ contract, and every decision made while expanding the service.
 ## What this service is
 
 A read-only REST facade for the Anveshna anime UI. It combines the public
-AniList GraphQL API with three streaming providers and a small MAL enrichment
+AniList GraphQL API with two streaming providers and a small MAL enrichment
 layer:
 
 - AniList: listings, characters, relations, recommendations, tags, studios,
   external links, trailer, rankings, next airing data.
 - Anikoto: title/slug-based sub, dub and raw servers.
 - MegaPlay: AniList/MAL-ID-native sub, dub and raw streams.
-- DesiDub: title/slug-based Hindi and regional dub servers, plus MP4 sources.
-- MAL: score and picture gallery only.
+- MAL: score, picture gallery, and the bulk episode list used for episode
+  metadata fallbacks.
+- TMDB: episode title, description, release date and high-resolution still
+  (optional, needs `TMDB_API_KEY`).
+- AniSkip: intro/outro skip times for stream responses, keyed by MAL ID and
+  episode number.
 
 The service runs on Bun in Docker on a VM. Cloudflare Workers/Wrangler are no
 longer part of the deployment.
@@ -47,7 +51,7 @@ docker compose up -d
 Dependency direction:
 
 ```
-routes -> controllers -> services -> AniList / Anikoto / MegaPlay / DesiDub / MAL
+routes -> controllers -> services -> AniList / Anikoto / MegaPlay / MAL
                 |             |
               mappers      providers + proxy
                 |
@@ -79,13 +83,14 @@ src/
     anime.ts                  AniList Media -> API Anime, pagination
     detail.ts                 Detail sections and compact relation media
   providers/
-    http.ts                   Axios clients, optional FlareSolverr cookies
+    http.ts                   Axios clients for provider origins
     cache.ts                  In-memory TTL cache
     mapper.ts                 AniList/MAL -> provider titles and slugs
     anikoto.ts                Search, episodes, servers, stream resolution
     megaplay.ts               ID-native MegaPlay stream resolution
-    desidub.ts                DesiDub search, episodes, servers, embeds
-    mal.ts                    MAL score + picture gallery
+    mal.ts                    MAL score, pictures and episode rows
+    tmdb.ts                   Episode metadata (title, description, air date, still)
+    aniskip.ts                Intro/outro skip times by MAL ID + episode
   schemas/
     anime.ts                  List response schemas
     detail.ts                 Detail response schemas
@@ -188,7 +193,7 @@ Common:
 - `page`: integer >= 1, default 1.
 - `perPage`: integer 1..50, default 24 (home), 21 (trending), 17 (search).
 
-`/api/home`: `page`, `perPage`. Shelves are fixed at 6 items.
+`/api/home`: `page`, `perPage`. Every shelf is fetched with `perPage` items.
 
 `/api/trending`: `page`, `perPage`, `season`, `year`.
 `season` is one of `WINTER`, `SPRING`, `SUMMER`, `FALL`; defaults to the
@@ -272,38 +277,46 @@ Returns:
     episodes: [{
       number,
       title,
-      titles: { anikoto, desidub, megaplay },
+      description,
+      titles: { anikoto, megaplay },
       thumbnail, aired, duration, filler, recap,
       providers: {
-        anikoto: { available, episodeId, servers: { sub, dub, raw } | null, dubGroups },
-        megaplay: { available, episodeId, servers: { sub, dub, raw } | null, dubGroups },
-        desidub: { available, episodeId, servers: { sub, dub, raw } | null, dubGroups }
+        anikoto: { available, episodeId, servers: { sub, dub, raw } | null },
+        megaplay: { available, episodeId, servers: { sub, dub, raw } | null }
       }
     }],
     summary: {
       totalEpisodes,
       anikoto: { sub, dub, raw },
-      megaplay: { sub, dub, raw },
-      desidub: { sub, dub, raw }
+      megaplay: { sub, dub, raw }
     }
   }
 }
 ```
 
-The `provider` query selects `anikoto`, `megaplay`, or `desidub` so callers can
-load providers independently; `all` remains available for combined responses.
-Episode numbers are merged from the selected provider, AniList `episodes`,
-`nextAiringEpisode` and provider maxima. Titles prefer AniList
-`streamingEpisodes`, then provider titles, then `Episode N`. Per-episode
-`servers` are provider server counts; `summary` counts episodes that have at
-least one server of that type. Server probing is capped at 50 episodes.
+The episode list is built from MegaPlay's AniList/MAL episode range (1..N), but
+only aired episodes are returned: a known air date must not be in the future,
+and an undated episode counts as aired when its number is within AniList's
+aired count. An episode airing today is included only once TMDB has a still and
+a real (non-`Episode N`) title; otherwise it is held back until the next
+request. `summary.totalEpisodes` stays the published total, so it can exceed
+`episodes.length` for a show that is still airing. MegaPlay has no episode-list
+endpoint, so the published MAL/AniList total is what MegaPlay can address. `provider` only selects extra Anikoto
+availability to merge (default `megaplay`). Every episode is enriched
+from TMDB (title, description, release date, high-quality still), then MAL
+episode rows (title, air date, filler, recap), then AniList
+`streamingEpisodes` (title, thumbnail), then `Episode N`. MegaPlay sub/dub
+availability is probed against the player page for up to 50 aired episodes;
+`probe` governs the optional Anikoto server list. Per-episode `servers` are
+provider server counts; `summary` counts episodes that have at least one server
+of that type.
 
 ### `/api/anime/:id/episodes/:ep/streams`
 
 Query:
 
 - `type`: `sub`, `dub`, `raw`, `all`; default `sub`.
-- `provider`: `anikoto`, `megaplay`, `desidub`, `all`; default `anikoto`.
+- `provider`: `anikoto`, `megaplay`, `all`; default `anikoto`.
 
 Returns every successful source:
 
@@ -313,8 +326,12 @@ Returns every successful source:
     anime: AnimeSummary,
     episode,
     type,
+    skip: {
+      intro: { start, end } | null,
+      outro: { start, end } | null
+    },
     sources: [{
-      provider, server, type, dubGroup,
+      provider, server, type,
       playbackMode: "hls" | "iframe" | "mp4",
       embedUrl, m3u8, hlsProxyUrl, mp4, mp4ProxyUrl, referer,
       subtitles: [{ lang, label, url, proxyUrl, default }],
@@ -328,11 +345,13 @@ Returns every successful source:
 }
 ```
 
-The `provider` query selects `anikoto`, `megaplay`, or `desidub` so callers can
-resolve providers independently; `all` remains available for combined
-responses. Anikoto and DesiDub resolve every matching server. MegaPlay is probed
-directly for each requested audio type. A failed server is reported in
-`failures`; it does not fail the whole request.
+The `provider` query selects `anikoto` or `megaplay` so callers can resolve
+providers independently; `all` remains available for combined responses.
+Anikoto resolves every matching server. MegaPlay is probed directly for each
+requested audio type. A failed server is reported in
+`failures`; it does not fail the whole request. `skip` is a single AniSkip
+lookup per episode (not per source): `op` maps to `intro`, `ed` to `outro`, and
+missing times are `null`.
 
 ### Proxy routes
 
@@ -358,8 +377,12 @@ API responses use Cloudflare KV with a small in-process L1 cache. Configure
 token, API responses fall back to process-local caching. Cache entries expire
 according to the configured TTLs:
 
-- Mapping: 24 hours (`CACHE_TTL_MAPPING`).
-- Episode lists: 1 hour (`CACHE_TTL_EPISODES`).
+- Mapping: 24 hours (`CACHE_TTL_MAPPING`). Also used by the in-process TMDB
+  show/season cache.
+- Episode lists: 1 hour (`CACHE_TTL_EPISODES`). Also used by MegaPlay
+  availability, TMDB episode metadata and AniSkip lookups (in-process). A
+  payload whose TMDB metadata is incomplete (a transient upstream failure) is
+  cached for 30 seconds instead.
 - Resolved streams: 5 minutes (`CACHE_TTL_STREAM`).
 
 Response `Cache-Control`:
@@ -368,7 +391,8 @@ Response `Cache-Control`:
 - Trending: 10 minutes (existing route).
 - Search: 1 minute (existing route).
 - Detail: 6 hours.
-- Episodes: 1 hour.
+- Episodes: 1 hour; 30 seconds when a TMDB lookup failed transiently and the
+  payload is therefore partial.
 - Streams: 5 minutes.
 - HLS playlist proxy: 30 seconds.
 - Subtitle proxy: 1 hour.
@@ -382,11 +406,10 @@ The Dockerfile uses `oven/bun:1-alpine`, installs production dependencies, and
 runs `bun src/server.ts` directly. No build artifact is produced. Docker Compose
 loads runtime configuration from `.env`; start from `.env.example`.
 
-`docker-compose.yml` runs the API and exposes port 3000. FlareSolverr is an
-optional `desidub` profile because it includes Chromium and is much larger than
-the API image. GitHub Actions tests and publishes `linux/amd64` to GHCR in
-parallel, then deploys the image to the Oracle VM over SSH with `docker run`.
-The VM keeps its own `.env`; deployment does not require Docker Compose there.
+`docker-compose.yml` runs the API and exposes port 3000. GitHub Actions tests
+and publishes `linux/amd64` to GHCR in parallel, then deploys the image to the
+Oracle VM over SSH with `docker run`. The VM keeps its own `.env`; deployment
+does not require Docker Compose there.
 
 ## Decisions log
 
@@ -396,9 +419,9 @@ The VM keeps its own `.env`; deployment does not require Docker Compose there.
    Wrangler config and the Workers dependency were removed.
 2. **Run TypeScript directly.** Bun executes `src/server.ts` without a build
    step, and Docker includes only production dependencies and source.
-3. **Anivault scrapers were ported, not proxied.** Anikoto, MegaPlay and DesiDub
-   live in `src/providers/`. Anivault is a porting source, not an upstream
-   service. AnimeHeaven and ZokoAnime were intentionally excluded.
+3. **Anivault scrapers were ported, not proxied.** Anikoto and MegaPlay live in
+   `src/providers/`. Anivault is a porting source, not an upstream service.
+   AnimeHeaven and ZokoAnime were intentionally excluded.
 4. **Page endpoints keep their contract.** `/api/home`, `/api/trending` and
    `/api/search` keep the existing response envelope, defaults and UTC season
    logic.
@@ -406,10 +429,10 @@ The VM keeps its own `.env`; deployment does not require Docker Compose there.
    about, tags, studios, relations, characters/voice actors, recommendations,
    artwork, trailer, external links, rankings, next episode and MAL score in one
    response. It does not force the client to fan out.
-6. **Episodes are merged, not provider-specific.** One route returns Anikoto,
-   MegaPlay and DesiDub availability with AniList titles/thumbnails. Provider
-   server counts are probed for up to 50 episodes to avoid turning long shows
-   into hundreds of scrapes.
+6. **Episodes are merged, not provider-specific.** One route returns Anikoto and
+   MegaPlay availability with AniList titles/thumbnails. Provider server counts
+   are probed for up to 50 episodes to avoid turning long shows into hundreds of
+   scrapes.
 7. **Streams return every source.** The stream route resolves all matching
    servers, not a single best result. Per-server failures are part of the
    response so the UI can fall back without losing successful sources.
@@ -417,16 +440,19 @@ The VM keeps its own `.env`; deployment does not require Docker Compose there.
    gallery. AniList supplies characters, relations, recommendations and the rest
    of the metadata. MAL requests are serialized with a delay because MAL rate
    limits aggressively.
-9. **DesiDub needs a Cloudflare solver.** DesiDub is behind a managed challenge.
-   `makeClient(..., true)` uses `FLARESOLVERR_URL` when present and caches
-   clearance cookies for 25 minutes. Without it, DesiDub is reported unavailable
-   and the request still succeeds. FlareSolverr is an optional separate
-   container, not part of the small API image.
-10. **Provider mapping is title-based where required.** Anikoto and DesiDub have
-    no AniList mapping, so `getSiteIds` searches their sites and scores title
-    candidates. Exact matches win; when a base show and its sequels all match,
-    the shortest prefix match is chosen. Unrelated equal candidates are refused
-    rather than guessed.
+9. **DesiDub was removed.** The Hindi provider was dropped: its origin serves
+   Cloudflare's managed challenge to every plain HTTP client (clearance cookies
+   included) and was rebuilt as a client-rendered app, so it needed both a
+   browser-solving proxy container and a rewritten scraper to return anything.
+   The provider, its FlareSolverr dependency, its compose profile and its
+   `dubGroup`/`dubGroups` response fields were removed; Anikoto and MegaPlay are
+   the streaming providers. Do not reintroduce a challenge-solving container
+   without revisiting this decision.
+10. **Provider mapping is title-based where required.** Anikoto has no AniList
+    mapping, so `getSiteIds` searches its site and scores title candidates.
+    Exact matches win; when a base show and its sequels all match, the shortest
+    prefix match is chosen. Unrelated equal candidates are refused rather than
+    guessed.
 11. **Anikoto tie-breaking is explicit.** Search results for a base title often
     include the series, specials and every sequel. The mapper picks an exact
     match first, then the shortest prefix match. This is why "Jujutsu Kaisen"
@@ -473,13 +499,74 @@ The VM keeps its own `.env`; deployment does not require Docker Compose there.
 23. **Tests live in one folder.** `tests/` mirrors the source layers. Controller
     and service tests inject dependencies instead of hitting the network. Route
     tests use `app.request` with a stubbed global `fetch` where useful. Live
-    provider/AniList calls are not part of the test suite.
+    provider/AniList calls are not part of the test suite. `axios` is mocked with
+    `mock.module` where the request path itself matters; that mock must be
+    registered before the provider module is imported (see
+    `tests/providers/tmdb.fetch.test.ts`), because an already-imported module
+    keeps its original binding.
 24. **Proxy URLs use the request origin by default.** Behind a reverse proxy,
     set `PUBLIC_BASE_URL`; otherwise the HLS/subtitle/video URLs would point at
     the container host instead of the public hostname.
 25. **No build-time JSON Schema shim.** Bun runs TypeScript directly, so there
     is no bundling step and no `zod-to-json-schema` runtime dependency. OpenAPI
     generation uses the existing Zod 4 integration.
+26. **Episodes are MegaPlay-numbered with MAL/TMDB metadata.** MegaPlay is the
+    playback source and is ID-native, so the episode list is its episode range
+    (1..N, from the published MAL/AniList total) rather than a scraped Anikoto
+    list. Because MegaPlay has no episode-list or metadata endpoint, TMDB
+    supplies title, description, air date and a w780 still; MAL episode rows and
+    AniList `streamingEpisodes` are fallbacks. MegaPlay sub/dub availability is
+    confirmed by probing its player page (200 with `<title>File N` means the
+    episode exists). TMDB needs `TMDB_API_KEY`; without it the fallbacks still
+    produce a usable list. The `/episodes` defaults changed to
+    `provider=megaplay` and `probe=true`. TMDB search runs on the title with
+    any trailing season marker removed ("Attack on Titan Season 4" -> "Attack on
+    Titan") because TMDB nests every season under one show, and the implied
+    season is the first candidate so per-season AniList entries resolve to the
+    right episodes. Network-level TMDB failures (ECONNRESET under parallel
+    metadata fetches) are retried with a short backoff. If a title names a
+    season TMDB does not model (Jujutsu Kaisen keeps all episodes in season 1),
+    the lookup returns no data instead of borrowing another season's episode.
+    When the title carries no season marker, the AniList entry's year picks the
+    TMDB season (`pickSeasonForYear`), and a candidate that aired more than a
+    year before that entry is rejected, so a later season never inherits an
+    earlier season's overview and still. As a last resort for multi-part and
+    flat seasons, the season already running in the entry's year is read in
+    full and the entry's episode 1 is taken from the first episode that aired
+    in that year (`sliceEpisodesFromYear`), which is how "Final Season Part 2"
+    and Jujutsu Kaisen Season 2 resolve inside one TMDB season. Seasons whose
+    `air_date` is missing from the show listing get one from the season endpoint
+    and cache it for a day (`getSeasonAirYear`), so a split cour still matches
+    its entry year. A network failure is never cached as "no TMDB data":
+    `fetchEpisodeData`/`getSeasonEpisodes` report it as transient, which keeps a
+    single bad request from blanking an episode's metadata for an hour.
+
+27. **Skip times come from AniSkip, once per episode.** `api.aniskip.com` is
+    keyed by MAL ID and episode number, so it is provider-independent and
+    attached at the stream-response top level as `skip.intro`/`skip.outro`
+    instead of being repeated per source. AniSkip failures never fail a stream;
+    missing entries return `null` and are cached negatively on the episodes
+    bucket.
+28. **TMDB failures are transient, not facts.** TMDB drops connections and
+    answers 429/5xx under parallel episode lookups (measured ~20 resets per 40
+    simultaneous requests). Rate limits and gateway errors are retried with
+    backoff, and a failed lookup is never cached as "no metadata": only a real
+    404 is. The episode cache key is the resolved TMDB show id + season hint, so
+    look-alike titles never share an entry. `getAnimeEpisodesEntry` reports
+    `partial` when any lookup was transient; the response is then cached for 30
+    seconds (KV and `Cache-Control`) instead of an hour, so a blank description
+    or thumbnail heals on the next request. A show search that fails is not
+    cached at all, and an episode with only an overview counts as usable
+    metadata. MAL `aired` dates are normalized to ISO (`YYYY-MM-DD`) so clients
+    never see mixed date formats. The episode response cache key gained a `v2`
+    prefix because the stored value shape changed.
+29. **The episode list only contains aired episodes.** `isEpisodeVisible`
+    compares the ISO air date with today's UTC date; without a date it falls
+    back to AniList's aired count (`nextAiringEpisode - 1`, or the published
+    total for finished shows). An episode dated today is hidden until it has a
+    thumbnail and a real title, so the UI never shows a half-populated card for
+    an episode TMDB has not indexed yet. The response cache key moved to
+    `episodes:v3` so payloads built under the old rules cannot be served.
 
 ## Out of scope / known limits
 
@@ -489,8 +576,12 @@ The VM keeps its own `.env`; deployment does not require Docker Compose there.
   per-request timeouts and per-server failures.
 - No image proxying; AniList/MAL CDN URLs are returned directly.
 - No playback history, downloads or `/watch` pages.
-- DesiDub requires an optional FlareSolverr container.
 - Live provider availability depends on their uptime and HTML changes.
+- TMDB multi-part matching is air-date based, so it needs TMDB air dates. When
+  a later cour starts at episode 1 of the same year inside one TMDB season, the
+  offset cannot be determined and the lookup returns no TMDB metadata instead
+  of guessing; MAL/AniList still supply titles and dates. A season that TMDB
+  publishes with no date anywhere cannot be year-matched either.
 - Proxy targets are checked for obvious private hosts, but DNS rebinding and
   redirects are not fully prevented. Use VM egress rules if this matters.
 - The detail route returns 25 characters and 12 recommendations per request.
