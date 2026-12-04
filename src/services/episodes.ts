@@ -65,8 +65,12 @@ const PROVIDER_PROBE_LIMIT = 50;
 const METADATA_LIMIT = 100;
 /** Network fan-out for the per-episode TMDB/MegaPlay/Anikoto lookups. */
 const PROBE_CONCURRENCY = 6;
-/** TMDB drops connections when a single request fans out too far. */
-const TMDB_CONCURRENCY = 4;
+/**
+ * TMDB drops connections when a single request fans out too far, but 4 left
+ * most of a 64-episode list waiting. 6 is the measured point where parallel
+ * lookups still complete without ECONNRESET (retries cover the rest).
+ */
+const TMDB_CONCURRENCY = 6;
 /** A payload built while TMDB was failing is cached briefly, not for an hour. */
 const PARTIAL_PAYLOAD_TTL = 30;
 

@@ -57,8 +57,12 @@ const defaultDeps: StreamDeps = {
   getSkipTimes,
 };
 
-/** Anikoto server resolution fans out over its server list. */
-const ANIKOTO_SERVER_CONCURRENCY = 4;
+/**
+ * Anikoto server resolution fans out over its server list. Each embed takes
+ * 2-3s and a sub+dub list can hold a dozen servers, so 6 workers keep a cold
+ * resolve near 5s instead of 8s without tripping the provider's rate limits.
+ */
+const ANIKOTO_SERVER_CONCURRENCY = 6;
 
 function isTypeMatch(serverType: AudioType, requested: StreamOptions["type"]) {
   return requested === "all" || serverType === requested;

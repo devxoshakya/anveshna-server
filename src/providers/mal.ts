@@ -39,6 +39,8 @@ export type MalEnrichment = {
 /**
  * MAL is strict about scraping. Keep one request in flight with a small gap;
  * the API is a single long-running process, so an in-memory queue is enough.
+ * The gap was 700ms; 400ms still serializes requests while saving a third of a
+ * second per queued call. Raise MAL_SCRAPE_DELAY_MS if MAL starts refusing.
  */
 class RateLimitQueue {
   private queue: Array<() => Promise<void>> = [];
@@ -77,7 +79,7 @@ class RateLimitQueue {
 }
 
 const malQueue = new RateLimitQueue(
-  Number(process.env.MAL_SCRAPE_DELAY_MS ?? 700),
+  Number(process.env.MAL_SCRAPE_DELAY_MS ?? 400),
 );
 
 function fullSizeImage(url: string | null | undefined): string | null {

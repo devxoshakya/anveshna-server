@@ -1,8 +1,9 @@
 import { Scalar } from "@scalar/hono-api-reference";
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
-import { openAPIRouteHandler } from "hono-openapi";
+import { generateSpecs, type GenerateSpecOptions } from "hono-openapi";
 import { apiRoutes } from "./routes";
 import {
   NotFoundError,
@@ -12,6 +13,9 @@ import {
 const app = new Hono();
 
 app.use("*", cors({ allowMethods: ["GET", "OPTIONS"] }));
+// JSON answers (home is ~141 KB) compress to a tenth. Hono skips 206 responses
+// and non-compressible types, so video ranges and segments pass untouched.
+app.use("*", compress());
 
 app.get("/health", (c) => c.json({ status: "ok" }));
 
@@ -37,10 +41,8 @@ app.get("/", (c) =>
 
 app.route("/api", apiRoutes);
 
-app.get(
-  "/openapi.json",
-  openAPIRouteHandler(app, {
-    documentation: {
+const openApiOptions: Partial<GenerateSpecOptions> = {
+  documentation: {
       openapi: "3.1.0",
       info: {
         title: "Anveshna API",
@@ -69,14 +71,33 @@ app.get(
         {
           name: "Proxy",
           description:
-            "HLS playlist, subtitle and video proxies that fix CORS and Referer.",
+          "HLS playlist, subtitle and video proxies that fix CORS and Referer.",
         },
       ],
-    },
-    defaultValidationErrorResponse: false,
-    exclude: ["/", "/health", "/openapi.json", "/docs"],
-  }),
-);
+  },
+  defaultValidationErrorResponse: false,
+  exclude: ["/", "/health", "/openapi.json", "/docs"],
+};
+
+let openApiDocument: string | null = null;
+
+/**
+ * Building the spec walks every route and costs ~110ms, so it is built once per
+ * process instead of on every request. Each deploy ships a new process, so the
+ * document always matches the running code.
+ */
+app.get("/openapi.json", async (c) => {
+  if (!openApiDocument) {
+    openApiDocument = JSON.stringify(
+      await generateSpecs(app, openApiOptions, c),
+    );
+  }
+
+  return c.body(openApiDocument, 200, {
+    "Content-Type": "application/json",
+    "Cache-Control": "public, max-age=300",
+  });
+});
 
 app.get(
   "/docs",

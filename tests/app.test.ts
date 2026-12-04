@@ -19,6 +19,18 @@ describe("app wiring", () => {
     expect(spec.paths["/api/proxy/video"]).toBeDefined();
   });
 
+  test("compresses JSON responses when the client accepts gzip", async () => {
+    const response = await app.request("/openapi.json", {
+      headers: { "Accept-Encoding": "gzip" },
+    });
+    expect(response.headers.get("Content-Encoding")).toBe("gzip");
+
+    const body = await new Response(
+      response.body!.pipeThrough(new DecompressionStream("gzip")),
+    ).text();
+    expect(JSON.parse(body).paths["/api/home"]).toBeDefined();
+  });
+
   test("serves the Scalar docs page", async () => {
     const response = await app.request("/docs");
     expect(response.status).toBe(200);

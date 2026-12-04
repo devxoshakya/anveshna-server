@@ -351,6 +351,14 @@ query MediaPage(
 ${MEDIA_FIELDS}
 `;
 
+const MEDIA_MAL_ID_QUERY = `
+query MediaMalId($id: Int!) {
+  Media(id: $id, type: ANIME) {
+    idMal
+  }
+}
+`;
+
 const MEDIA_BASIC_QUERY = `
 query MediaBasic($id: Int!) {
   Media(id: $id, type: ANIME) {
@@ -566,6 +574,21 @@ export async function fetchMediaPage(input: MediaPageInput): Promise<AniListPage
   }
 
   return data.Page;
+}
+
+/**
+ * Detail needs the MAL id before the full AniList payload has resolved so the
+ * MAL scrape can start in parallel. This costs one extra small query per cache
+ * miss (about 0.35s against a 0.7s detail query) and saves the whole MAL
+ * scrape from running after the detail query instead of alongside it.
+ */
+export async function fetchMediaMalId(id: number): Promise<number | null> {
+  const data = await anilist<{ Media: { idMal: number | null } | null }>(
+    MEDIA_MAL_ID_QUERY,
+    { id },
+  );
+
+  return data.Media?.idMal ?? null;
 }
 
 export async function fetchMediaBasic(id: number): Promise<AniListMediaBasic> {

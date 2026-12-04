@@ -567,6 +567,14 @@ does not require Docker Compose there.
     thumbnail and a real title, so the UI never shows a half-populated card for
     an episode TMDB has not indexed yet. The response cache key moved to
     `episodes:v3` so payloads built under the old rules cannot be served.
+30. **Latency work is measured, not guessed.** Detail starts the MAL scrape as
+    soon as a small `idMal` query resolves (one extra AniList call per miss,
+    MAL runs alongside the detail query), the in-process cache window is 120s
+    (`CACHE_TTL_L1`) so only cold keys pay a KV read, MAL's scrape gap is 400ms
+    (`MAL_SCRAPE_DELAY_MS`), and Anikoto/TMDB fan out 6 wide. Responses are
+    gzipped with Hono's `compress`, which skips 206s and video/segment content
+    types. Do not lower the MAL gap or remove the proxy exclusions without
+    measuring both provider tolerance and the range requests.
 
 ## Out of scope / known limits
 

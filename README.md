@@ -119,6 +119,7 @@ Environment variables:
 | `CACHE_TTL_MAPPING` | `86400` | Provider mapping cache (seconds) |
 | `CACHE_TTL_EPISODES` | `3600` | Episode list cache (seconds) |
 | `CACHE_TTL_STREAM` | `300` | Resolved stream cache (seconds) |
+| `CACHE_TTL_L1` | `120` | In-process cache TTL (seconds) before KV is consulted |
 | `MAL_SCRAPE_DELAY_MS` | `700` | Delay between MAL requests |
 | `TMDB_API_KEY` | empty | Optional TMDB v3 key for episode descriptions and high-resolution thumbnails |
 
