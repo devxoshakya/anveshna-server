@@ -1,4 +1,5 @@
 import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
+import { recordProviderFallback } from "../lib/metrics";
 import { mapMediaDetail } from "../mappers/detail";
 import type { MalEnrichment } from "../providers/mal";
 import { getMalEnrichment } from "../providers/mal";
@@ -34,6 +35,7 @@ export async function getAnimeDetail(
         // The MAL id query failed, so retry the enrichment with the id from
         // the detail payload. A real "no MAL data" result is null, not
         // undefined, so it is not scraped twice.
+        recordProviderFallback("mal", "detail_id_lookup_failed");
         mal = await deps.getMalEnrichment(media.idMal).catch(() => null);
       }
 

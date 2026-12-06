@@ -41,6 +41,29 @@ curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provide
 curl "http://localhost:3000/api/anime/154587/episodes/1/streams?type=sub&provider=all"
 ```
 
+## Observability
+
+- `GET /metrics` serves Prometheus text exposition from one shared registry.
+  Set `METRICS_TOKEN` in production and scrape it with
+  `Authorization: Bearer <token>`. Without a token the endpoint returns `404`
+  in production; `METRICS_ENABLED=0` disables it everywhere. `/metrics` and
+  `/health` are excluded from request analytics and access logs.
+- Logs are structured Pino JSON on stdout/stderr for Grafana Alloy and Loki.
+  `LOG_LEVEL` controls verbosity; development may pretty-print, production never
+  does. No Loki client runs in the application.
+- Docker logs are rotated at 10 MB x 3 files in Compose and the CI deploy.
+- Grafana Alloy runs as an independent service on the application host and
+  forwards only the `anveshna-api` container's logs to centralized Loki on the
+  A1 host. It does not scrape metrics or remote-write to Prometheus.
+- The complete metric contract, PromQL cookbook, log schema, redaction rules,
+  overhead measurements and a generated exposition sample are in
+  [`monitoring/metrics.md`](monitoring/metrics.md) and
+  [`monitoring/metrics-sample.txt`](monitoring/metrics-sample.txt).
+- Deployment, private-network rules, Prometheus scrape integration, Grafana
+  data source, verification and rollback are in
+  [`monitoring/DEPLOYMENT.md`](monitoring/DEPLOYMENT.md); common failures are in
+  [`monitoring/TROUBLESHOOTING.md`](monitoring/TROUBLESHOOTING.md).
+
 ## Development
 
 ```sh
@@ -122,6 +145,13 @@ Environment variables:
 | `CACHE_TTL_L1` | `120` | In-process cache TTL (seconds) before KV is consulted |
 | `MAL_SCRAPE_DELAY_MS` | `700` | Delay between MAL requests |
 | `TMDB_API_KEY` | empty | Optional TMDB v3 key for episode descriptions and high-resolution thumbnails |
+| `LOG_LEVEL` | `info` | Pino level; use `debug` only for temporary provider tracing |
+| `LOG_PRETTY` | unset | `0` forces JSON; production always emits JSON unless explicitly forced |
+| `METRICS_ENABLED` | `1` | `0` disables `/metrics` everywhere |
+| `METRICS_TOKEN` | empty | Bearer token required by `/metrics` in production; without it the route is hidden |
+
+`LOKI_URL`, `DEPLOYMENT_ENV` and `INSTANCE_NAME` belong to the Alloy
+configuration in `monitoring/alloy/.env`, not the application container.
 
 Episode lists are always built from MegaPlay's AniList/MAL episode range and
 enriched with MAL/TMDB metadata (title, description, release date, thumbnail,

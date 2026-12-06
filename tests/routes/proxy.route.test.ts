@@ -1,5 +1,22 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import app from "../../src/index";
+import { registry } from "../../src/lib/metrics";
+
+async function metricValue(
+  name: string,
+  labels: Record<string, string> = {},
+): Promise<number> {
+  const metric = (await registry.getMetricsAsJSON()).find(
+    (entry) => entry.name === name,
+  ) as { values?: Array<{ labels: Record<string, string>; value: number }> } | undefined;
+
+  const row = metric?.values?.find((value) =>
+    Object.entries(labels).every(
+      ([key, expected]) => value.labels?.[key] === expected,
+    ),
+  );
+  return row?.value ?? 0;
+}
 
 const originalFetch = globalThis.fetch;
 
@@ -98,6 +115,14 @@ describe("segment proxy", () => {
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(
       new Uint8Array([0x47, 0x40, 0x11]),
     );
+
+    // Bytes are counted while streaming, not by buffering the response.
+    expect(
+      await metricValue("anveshna_proxy_bytes_total", { route: "segment" }),
+    ).toBeGreaterThanOrEqual(3);
+    expect(
+      await metricValue("anveshna_proxy_active_streams", { route: "segment" }),
+    ).toBe(0);
   });
 });
 

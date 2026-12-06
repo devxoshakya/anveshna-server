@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "@hono/prometheus": "^1.0.3",
     "@keyv/cloudflare-kv": "^6.1.0",
     "@scalar/hono-api-reference": "^0.12.28",
     "axios": "^1.21.1",
@@ -16,12 +17,15 @@
     "crypto-js": "^4.2.0",
     "hono": "^4.13.16",
     "hono-openapi": "^1.6.0",
+    "pino": "^10.4.0",
+    "prom-client": "^15.1.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "@types/crypto-js": "^4.2.2",
     "@types/node": "^26.6.11",
+    "pino-pretty": "^13.2.0",
     "typescript": "^7.0.2"
   }
 }

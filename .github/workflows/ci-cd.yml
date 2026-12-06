@@ -118,6 +118,9 @@ jobs:
           docker run -d \
             --name anveshna-api \
             --restart unless-stopped \
+            --log-driver json-file \
+            --log-opt max-size=10m \
+            --log-opt max-file=3 \
             --env-file .env \
             -e PORT="$port" \
             -e HOST=0.0.0.0 \

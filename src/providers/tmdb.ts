@@ -1,4 +1,9 @@
 import axios from "axios";
+import {
+  providerOperation,
+  recordProviderRetry,
+  trackProviderCall,
+} from "../lib/metrics";
 import { cacheGet, cacheSet } from "./cache";
 
 /**
@@ -77,14 +82,29 @@ async function tmdbGet(
   path: string,
   params: Record<string, unknown>,
 ): Promise<{ data: any }> {
+  const operation = providerOperation("tmdb", path);
+
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await axios.get(`${BASE}${path}`, {
-        params,
-        timeout: REQUEST_TIMEOUT_MS,
-      });
+      // One observation per attempt, so latency includes retries naturally in
+      // the request count but each attempt's duration is still measured.
+      return await trackProviderCall("tmdb", operation, () =>
+        axios.get(`${BASE}${path}`, {
+          params,
+          timeout: REQUEST_TIMEOUT_MS,
+        }),
+      );
     } catch (error: any) {
       if (!isTransientError(error) || attempt >= MAX_ATTEMPTS) throw error;
+      const status = statusOf(error);
+      recordProviderRetry(
+        "tmdb",
+        status === 429
+          ? "rate_limited"
+          : status && status >= 500
+            ? "server_error"
+            : "network",
+      );
       await new Promise((resolve) =>
         setTimeout(resolve, retryDelay(error, attempt)),
       );

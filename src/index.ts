@@ -4,14 +4,24 @@ import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { generateSpecs, type GenerateSpecOptions } from "hono-openapi";
+import { rootLogger } from "./lib/logger";
+import {
+  metricsHandler,
+  registerHttpMetrics,
+  requestObservability,
+  type AppEnv,
+} from "./lib/observability";
 import { apiRoutes } from "./routes";
 import {
   NotFoundError,
   UpstreamError,
 } from "./services/anilist";
 
-const app = new Hono();
+const app = new Hono<AppEnv>();
 
+// Outermost: request id, access log, HTTP analytics and the in-flight gauge.
+app.use("*", requestObservability());
+app.use("*", registerHttpMetrics);
 app.use("*", cors({ allowMethods: ["GET", "OPTIONS"] }));
 // JSON answers (home is ~141 KB) compress to a tenth. Hono skips 206 responses
 // and non-compressible types, so video ranges and segments pass untouched.
@@ -19,12 +29,15 @@ app.use("*", compress());
 
 app.get("/health", (c) => c.json({ status: "ok" }));
 
+app.get("/metrics", metricsHandler);
+
 app.get("/", (c) =>
   c.json({
     name: "Anveshna API",
     version: "2.0.0",
     documentation: "/docs",
     openapi: "/openapi.json",
+    monitoring: "/metrics (internal, bearer token in production)",
     endpoints: [
       "/api/home",
       "/api/trending",
@@ -76,7 +89,7 @@ const openApiOptions: Partial<GenerateSpecOptions> = {
       ],
   },
   defaultValidationErrorResponse: false,
-  exclude: ["/", "/health", "/openapi.json", "/docs"],
+  exclude: ["/", "/health", "/metrics", "/openapi.json", "/docs"],
 };
 
 let openApiDocument: string | null = null;
@@ -121,7 +134,19 @@ app.notFound((c) =>
 );
 
 app.onError((error, c) => {
+  // The request log is the single place an error is logged. onError only
+  // records its kind and a redaction-safe shape for that one log line.
+  const record = (kind: string) => {
+    c.set("errorKind", kind);
+    c.set("error", {
+      type: error.name,
+      message: error.message,
+      ...(kind === "internal" && error.stack ? { stack: error.stack } : {}),
+    });
+  };
+
   if (error instanceof NotFoundError) {
+    record("not_found");
     return c.json(
       { error: { code: "NOT_FOUND", message: error.message } },
       404,
@@ -129,7 +154,7 @@ app.onError((error, c) => {
   }
 
   if (error instanceof UpstreamError) {
-    console.error("anilist_error", error.message);
+    record("upstream");
     return c.json(
       {
         error: {
@@ -142,17 +167,26 @@ app.onError((error, c) => {
   }
 
   if (error instanceof HTTPException) {
+    record("http");
     return c.json(
       { error: { code: "HTTP_ERROR", message: error.message } },
       error.status,
     );
   }
 
-  console.error("unhandled_error", error);
+  record("internal");
   return c.json(
     { error: { code: "INTERNAL_ERROR", message: "Unexpected server error." } },
     500,
   );
+});
+
+// Last-resort lifecycle logging; request errors are handled above.
+process.on("unhandledRejection", (reason) => {
+  rootLogger.error({ err: reason }, "unhandled_rejection");
+});
+process.on("uncaughtException", (error) => {
+  rootLogger.fatal({ err: error }, "uncaught_exception");
 });
 
 export default app;
