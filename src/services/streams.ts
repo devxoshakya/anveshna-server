@@ -1,4 +1,5 @@
 import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
+import { measureStreamResolution } from "../lib/metrics";
 import { mapAnimeSummary } from "../mappers/detail";
 import {
   getAnikotoEmbedUrl,
@@ -379,18 +380,20 @@ async function loadEpisodeStreams(
 
   const [resolutions, skip] = await Promise.all([
     Promise.all(
-      requested.map((provider) => {
-        if (provider === "anikoto") {
-          return resolveAnikoto(siteIds, episode, options, deps);
-        }
-        return resolveMegaplay(
-          media.idMal ?? siteIds?.malId ?? null,
-          anilistId,
-          episode,
-          options,
-          deps,
-        );
-      }),
+      requested.map((provider) =>
+        measureStreamResolution(provider, options.type, () => {
+          if (provider === "anikoto") {
+            return resolveAnikoto(siteIds, episode, options, deps);
+          }
+          return resolveMegaplay(
+            media.idMal ?? siteIds?.malId ?? null,
+            anilistId,
+            episode,
+            options,
+            deps,
+          );
+        }),
+      ),
     ),
     // Skip times are episode-wide (not per server), so one AniSkip lookup is
     // attached to the response instead of being repeated on every source.

@@ -1,4 +1,6 @@
 import axios from 'axios';
+import { currentLogger } from '../lib/logger';
+import { trackProviderCall } from '../lib/metrics';
 import { resolveMegaPlayPlayer } from './anikoto';
 import { cacheGet, cacheSet } from './cache';
 
@@ -61,15 +63,21 @@ async function hasPlayer(
   if (cached) return cached.available;
 
   try {
-    const response = await axios.get<string>(playerUrl(target, episode, type), {
-      headers: {
-        'User-Agent': UA,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-        Referer: 'https://megaplay.buzz/',
-      },
-      timeout: 8000,
-    });
+    const response = await trackProviderCall(
+      'megaplay',
+      'availability',
+      () =>
+        axios.get<string>(playerUrl(target, episode, type), {
+          headers: {
+            'User-Agent': UA,
+            Accept:
+              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+            Referer: 'https://megaplay.buzz/',
+          },
+          timeout: 8000,
+        }),
+    );
     const html = typeof response.data === 'string' ? response.data : '';
     const available = /<title>[^<]*File\s+\d+/i.test(html);
     cacheSet(key, { available }, 'episodes');
@@ -114,32 +122,39 @@ export async function getMegaPlayStream(
   if (!target) return null;
 
   const url = `https://megaplay.buzz/stream/${target.kind}/${target.id}/${episode}/${encodeURIComponent(language)}`;
-  try {
-    const response = await axios.get<string>(url, {
-      headers: {
-        'User-Agent': UA,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-        Referer: 'https://megaplay.buzz/',
-      },
-      timeout: 12000,
-      maxRedirects: 5,
-    });
-    const finalUrl = (response.request as any)?.res?.responseUrl || url;
-    const html = typeof response.data === 'string' ? response.data : '';
-    if (!html || !/<html|<iframe|<title/i.test(html)) return null;
+  return trackProviderCall('megaplay', 'stream_resolve', async () => {
+    try {
+      const response = await axios.get<string>(url, {
+        headers: {
+          'User-Agent': UA,
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+          Referer: 'https://megaplay.buzz/',
+        },
+        timeout: 12000,
+        maxRedirects: 5,
+      });
+      const finalUrl = (response.request as any)?.res?.responseUrl || url;
+      const html = typeof response.data === 'string' ? response.data : '';
+      if (!html || !/<html|<iframe|<title/i.test(html)) return null;
 
-    // The shared extractor fetches the player itself and decrypts the returned
-    // sources.enc payload, including any required playback URL token.
-    const stream = await resolveMegaPlayPlayer(finalUrl);
-    if (!stream) return null;
-    return { ...stream, embedUrl: stream.embedUrl || finalUrl };
-  } catch (error: any) {
-    console.error('[megaplay] direct player resolution failed', {
-      playerUrl: url,
-      status: error?.response?.status,
-      message: error?.message || String(error),
-    });
-    return null;
-  }
+      // The shared extractor fetches the player itself and decrypts the returned
+      // sources.enc payload, including any required playback URL token.
+      const stream = await resolveMegaPlayPlayer(finalUrl);
+      if (!stream) return null;
+      return { ...stream, embedUrl: stream.embedUrl || finalUrl };
+    } catch (error: any) {
+      // No player URL here: it is a provider address and may carry a token.
+      currentLogger().warn(
+        {
+          provider: 'megaplay',
+          status: error?.response?.status,
+          error: error?.message || String(error),
+        },
+        'megaplay_player_resolution_failed',
+      );
+      return null;
+    }
+  });
 }

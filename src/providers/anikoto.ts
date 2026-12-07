@@ -1,8 +1,9 @@
 import * as cheerio from 'cheerio';
 import axios from 'axios';
-import { inspect } from 'util';
 import * as crypto from 'crypto';
 import * as vm from 'vm';
+import { currentLogger } from '../lib/logger';
+import { trackProviderCall } from '../lib/metrics';
 import { makeClient, makeAjaxClient } from './http';
 import { cacheGet, cacheSet } from './cache';
 
@@ -20,8 +21,8 @@ import { cacheGet, cacheSet } from './cache';
 // listed among Anikoto's verified domains and caused every search/AJAX lookup to miss.
 // Set ANIKOTO_BASE_URL to an official mirror if the primary domain is unavailable.
 const BASE = (process.env.ANIKOTO_BASE_URL || 'https://anikototv.to').replace(/\/+$/, '');
-const http = makeClient(BASE, BASE + '/');
-const ajax = makeAjaxClient(BASE, BASE + '/');
+const http = makeClient(BASE, BASE + '/', 'anikoto');
+const ajax = makeAjaxClient(BASE, BASE + '/', 'anikoto');
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -44,15 +45,40 @@ const KIWI_MAPPER_URLS = [
   'https://mapper.mewcdn.online/api/mal',
 ];
 
-// Every failure point in the embed-resolution chain below logs through this,
-// so a "not playable" report can be traced to an exact step from Railway logs
-// instead of just a silent null. Grep for "[anikoto]".
-// IMPORTANT: uses util.inspect with depth:null — plain console.error(obj)
-// truncates nested objects at depth 2, which previously hid exactly the
-// field we needed to see (the Kiwi mapper's nested `download` shape).
+// Every failure point in the embed-resolution chain logs a debug step so a
+// "not playable" report is traceable. Only whitelisted scalar fields are
+// logged: embed URLs, m3u8s, HTML snippets and response bodies can carry
+// signed playback tokens and must never reach Loki.
+const SAFE_LOG_FIELDS = [
+  'status',
+  'statusText',
+  'host',
+  'serverName',
+  'slug',
+  'id',
+  'signed',
+  'finalHost',
+] as const;
+
 function log(label: string, extra?: any) {
-  if (extra !== undefined) console.error(`[anikoto] ${label}`, inspect(extra, { depth: null, colors: false, maxArrayLength: 20 }));
-  else console.error(`[anikoto] ${label}`);
+  const fields: Record<string, unknown> = {
+    provider: 'anikoto',
+    step: label.slice(0, 160),
+  };
+
+  if (typeof extra === 'string') {
+    fields.detail = extra.slice(0, 120);
+  } else if (extra && typeof extra === 'object') {
+    for (const key of SAFE_LOG_FIELDS) {
+      const value = extra[key];
+      if (typeof value === 'string') fields[key] = value.slice(0, 120);
+      else if (typeof value === 'number' || typeof value === 'boolean') {
+        fields[key] = value;
+      }
+    }
+  }
+
+  currentLogger().debug(fields, 'anikoto_step');
 }
 
 function errInfo(err: any): any {
@@ -1069,7 +1095,9 @@ async function resolveAnikotoEmbed(embedUrl: string, serverName: string): Promis
   }
 }
 
-export async function getAnikotoEmbedUrl(sourceId: string): Promise<AnikotoStream | null> {
+async function getAnikotoEmbedUrlInternal(
+  sourceId: string,
+): Promise<AnikotoStream | null> {
   const parts = sourceId.split('::');
 
   if (parts[0] === 'kiwi') {
@@ -1134,6 +1162,16 @@ export async function getAnikotoEmbedUrl(sourceId: string): Promise<AnikotoStrea
 // Public entry point for MegaPlay's direct ID endpoints. The endpoint returns a
 // player page, not a stream URL; reuse the existing MegaPlay player extractor
 // (including enc decryption and signed-URL generation) without Anikoto title search.
+export function getAnikotoEmbedUrl(
+  sourceId: string,
+): Promise<AnikotoStream | null> {
+  return trackProviderCall('anikoto', 'embed_resolve', () =>
+    getAnikotoEmbedUrlInternal(sourceId),
+  );
+}
+
 export async function resolveMegaPlayPlayer(playerUrl: string) {
-  return resolveAnikotoEmbed(playerUrl, 'MegaPlay Direct');
+  return trackProviderCall('anikoto', 'megaplay_player', () =>
+    resolveAnikotoEmbed(playerUrl, 'MegaPlay Direct'),
+  );
 }

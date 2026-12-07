@@ -1,3 +1,12 @@
+import {
+  observeCacheOperation,
+  recordCacheEviction,
+  recordCacheInflightDedupe,
+  recordCacheRequest,
+  recordCacheWrite,
+  setCacheEntries,
+} from "./metrics";
+import { currentLogger } from "./logger";
 import { kv as defaultKv } from "./kv";
 
 function envTtl(name: string, fallback: number): number {
@@ -107,10 +116,17 @@ export class ResponseCache {
 
     const fullKey = `${KEY_PREFIX}:${key}`;
     const memoryHit = this.getMemory<T>(fullKey);
-    if (memoryHit !== undefined) return memoryHit;
+    if (memoryHit !== undefined) {
+      recordCacheRequest("l1", "hit");
+      return memoryHit;
+    }
+    recordCacheRequest("l1", "miss");
 
     const pending = this.inflight.get(fullKey);
-    if (pending) return pending as Promise<T>;
+    if (pending) {
+      recordCacheInflightDedupe();
+      return pending as Promise<T>;
+    }
 
     const promise = this.load(fullKey, ttlSeconds, loader);
     this.inflight.set(fullKey, promise);
@@ -126,6 +142,7 @@ export class ResponseCache {
     this.memory.clear();
     this.inflight.clear();
     this.warned.clear();
+    setCacheEntries(0);
   }
 
   private async load<T>(
@@ -134,13 +151,19 @@ export class ResponseCache {
     loader: () => Promise<T>,
   ): Promise<T> {
     if (this.backend) {
+      const started = performance.now();
       try {
         const remote = await this.backend.get<T>(key);
+        observeCacheOperation("l2", "read", (performance.now() - started) / 1_000);
         if (remote !== undefined) {
+          recordCacheRequest("l2", "hit");
           this.setMemory(key, remote, resolveTtl(ttl, remote));
           return remote;
         }
+        recordCacheRequest("l2", "miss");
       } catch (error) {
+        recordCacheRequest("l2", "error");
+        observeCacheOperation("l2", "read", (performance.now() - started) / 1_000);
         this.warn("read", error);
       }
     }
@@ -153,9 +176,18 @@ export class ResponseCache {
       // Do not make the first request wait for the KV write. The L1 entry is
       // already warm, and other instances will see the value on their next
       // miss. The write still reaches KV in this long-running Bun process.
+      const started = performance.now();
       void this.backend
         .set(key, value, Math.round(ttlSeconds * 1_000))
-        .catch((error: unknown) => this.warn("write", error));
+        .then(() => {
+          recordCacheWrite("l2", "success");
+          observeCacheOperation("l2", "write", (performance.now() - started) / 1_000);
+        })
+        .catch((error: unknown) => {
+          recordCacheWrite("l2", "error");
+          observeCacheOperation("l2", "write", (performance.now() - started) / 1_000);
+          this.warn("write", error);
+        });
     }
 
     return value;
@@ -166,6 +198,8 @@ export class ResponseCache {
     if (!entry) return undefined;
     if (entry.expiresAt <= this.now()) {
       this.memory.delete(key);
+      recordCacheEviction("l1");
+      setCacheEntries(this.memory.size);
       return undefined;
     }
     return entry.value as T;
@@ -176,28 +210,35 @@ export class ResponseCache {
 
     if (this.memory.size >= this.maxEntries) {
       const now = this.now();
+      let evicted = 0;
       for (const [entryKey, entry] of this.memory) {
-        if (entry.expiresAt <= now) this.memory.delete(entryKey);
+        if (entry.expiresAt <= now) {
+          this.memory.delete(entryKey);
+          evicted += 1;
+        }
       }
       while (this.memory.size >= this.maxEntries) {
         const oldest = this.memory.keys().next().value;
         if (oldest === undefined) break;
         this.memory.delete(oldest);
+        evicted += 1;
       }
+      recordCacheEviction("l1", evicted);
     }
 
     this.memory.set(key, {
       value,
       expiresAt: this.now() + ttl * 1_000,
     });
+    setCacheEntries(this.memory.size);
   }
 
   private warn(operation: string, error: unknown): void {
     if (this.warned.has(operation)) return;
     this.warned.add(operation);
-    console.warn(
-      `cloudflare_kv_${operation}_failed`,
-      errorMessage(error),
+    currentLogger().warn(
+      { cacheLayer: "l2", operation, error: errorMessage(error) },
+      "cloudflare_kv_operation_failed",
     );
   }
 }

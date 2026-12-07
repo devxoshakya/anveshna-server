@@ -101,8 +101,21 @@ src/
   lib/
     validate.ts               Shared query/path validators + error envelope
     url.ts                    Public base URL for proxy links
+    logger.ts                 Pino logger, redaction, request-scoped context
+    metrics.ts                Shared registry, provider/cache/proxy metrics
+    observability.ts          Request id, access logs, HTTP metrics, /metrics auth
   utils/
     season.ts                 UTC season/year helpers
+monitoring/
+  metrics.md                  Metric and log contract, PromQL, overhead
+  metrics-sample.txt          Representative /metrics exposition
+  alloy/                      Alloy Docker log pipeline + independent Compose
+  loki/                       Single-binary Loki config + Compose (A1)
+  prometheus/                 Authenticated Anveshna scrape fragment
+  grafana/                    Optional Loki data source provisioning
+  DEPLOYMENT.md               Host topology, firewall, deploy order, rollback
+  TROUBLESHOOTING.md          Symptom-based operational checks
+
 tests/
   app.test.ts
   controllers/
@@ -576,6 +589,37 @@ does not require Docker Compose there.
     types. Do not lower the MAL gap or remove the proxy exclusions without
     measuring both provider tolerance and the range requests.
 
+31. **Observability is one registry, one log line per request.** `prom-client`
+    and `@hono/prometheus` share `src/lib/metrics.ts`; request metrics use the
+    `anveshna_` prefix and Hono route templates, and no URL, id, IP or request id
+    is ever a label. `/metrics` is token-gated in production (`METRICS_TOKEN`),
+    returns 404 when unconfigured, and is excluded from analytics and access
+    logs. Pino writes JSON to stdout; `pino.transport()` is not used because its
+    worker thread cannot resolve modules under Bun, so development uses the
+    synchronous `pino-pretty` stream and production never imports it. The
+    request middleware emits exactly one access/error line, with structured
+    `errorKind`/`error`; onError only records the error. Successful segment and
+    video requests log at debug. Proxy bodies are counted while streaming, never
+    buffered. Bun and prom-client default collectors were verified together in
+    the production Docker image; the full metric/log contract lives in
+    `monitoring/metrics.md`.
+
+32. **Deployment observability is split by host.** CI publishes `linux/amd64`,
+    so the application and Grafana Alloy run on the AMD instance; Prometheus,
+    Grafana and single-binary Loki run on A1. Prometheus scrapes
+    `anveshna-api` directly with a bearer token from a `credentials_file`;
+    Alloy collects only the `anveshna-api` container's Docker logs and writes
+    them to Loki. Alloy never scrapes metrics or remote-writes to Prometheus.
+    Loki stream labels stay low-cardinality (`service`, `environment`,
+    `instance`); request IDs, paths, IDs and errors stay in the JSON body. Pino
+    numeric levels stay numeric in the body and are exposed as `level_name`
+    structured metadata. The Alloy and Loki Compose projects are independent of
+    the application and of each other, so monitoring failures cannot stop the
+    API. Docker socket access is a trust boundary: read-only is not sufficient
+    isolation. Private IPs, the Prometheus config path and the Grafana
+    provisioning path are deployment inputs, not repository constants; see
+    `monitoring/DEPLOYMENT.md`.
+
 ## Out of scope / known limits
 
 - No durable cache and no background refresh.
@@ -603,3 +647,5 @@ does not require Docker Compose there.
 - [ ] `/openapi.json` includes the route and `/docs` renders.
 - [ ] Docker image builds and `/health` is healthy.
 - [ ] New decisions recorded in this file.
+- [ ] New metrics added to `monitoring/metrics.md` with bounded labels and a
+      test; no label derived from ids, URLs, IPs or request ids.

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { trackProviderCall } from "../lib/metrics";
 import { cacheGet, cacheSet } from "./cache";
 
 const BASE = "https://api.aniskip.com/v2/skip-times";
@@ -66,14 +67,16 @@ export async function getSkipTimes(
   try {
     const url =
       `${BASE}/${malId}/${episode}?types=op&types=ed&episodeLength=0`;
-    const response = await axios.get(url, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      },
-      timeout: REQUEST_TIMEOUT_MS,
-    });
+    const response = await trackProviderCall("aniskip", "skip_times", () =>
+      axios.get(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        },
+        timeout: REQUEST_TIMEOUT_MS,
+      }),
+    );
 
     if (!response.data?.found) {
       cacheSet(cacheKey, { skip: null }, "episodes");

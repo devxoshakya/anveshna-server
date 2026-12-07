@@ -1,4 +1,5 @@
 import { createKeyv, type Keyv } from "@keyv/cloudflare-kv";
+import { rootLogger } from "./logger";
 
 const DEFAULT_API_URL = "https://api.cloudflare.com/client/v4";
 
@@ -47,7 +48,10 @@ export function createKv(options: KvOptions = {}): Keyv | null {
   );
 
   if (!accountId || !namespaceId) {
-    console.warn("cloudflare_kv_disabled", "Missing account or namespace ID.");
+    rootLogger.warn(
+      { event: "cloudflare_kv_disabled", reason: "missing_account_or_namespace" },
+      "Cloudflare KV disabled: missing account or namespace ID.",
+    );
     return null;
   }
 
@@ -60,9 +64,13 @@ export function createKv(options: KvOptions = {}): Keyv | null {
       url: options.url ?? process.env.CF_API_URL ?? DEFAULT_API_URL,
     });
   } catch (error) {
-    console.warn(
-      "cloudflare_kv_disabled",
-      error instanceof Error ? error.message : String(error),
+    rootLogger.warn(
+      {
+        event: "cloudflare_kv_disabled",
+        reason: "client_init_failed",
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Cloudflare KV disabled: client initialization failed.",
     );
     return null;
   }

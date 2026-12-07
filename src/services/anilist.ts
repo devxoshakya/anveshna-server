@@ -1,3 +1,4 @@
+import { trackProviderCall } from "../lib/metrics";
 import { currentSeason, nextSeason, type Season } from "../utils/season";
 
 const ANILIST_URL = "https://graphql.anilist.co";
@@ -474,22 +475,25 @@ type GraphQLResponse<T> = {
 async function anilist<T>(
   query: string,
   variables: Record<string, unknown>,
+  operation: string,
 ): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   let response: Response;
   try {
-    response = await fetch(ANILIST_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        "User-Agent": "anveshna-server/1.0",
-      },
-      body: JSON.stringify({ query, variables }),
-      signal: controller.signal,
-    });
+    response = await trackProviderCall("anilist", operation, () =>
+      fetch(ANILIST_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": "anveshna-server/1.0",
+        },
+        body: JSON.stringify({ query, variables }),
+        signal: controller.signal,
+      }),
+    );
   } catch (error) {
     throw new UpstreamError(
       error instanceof Error ? error.message : "AniList request failed",
@@ -525,15 +529,19 @@ export async function fetchHomeFeed(
   const current = currentSeason();
   const next = nextSeason(current);
 
-  const data = await anilist<HomeFeed>(HOME_QUERY, {
-    page,
-    perPage,
-    shelfPerPage: 6,
-    currentSeason: current.season,
-    currentYear: current.year,
-    nextSeason: next.season,
-    nextYear: next.year,
-  });
+  const data = await anilist<HomeFeed>(
+    HOME_QUERY,
+    {
+      page,
+      perPage,
+      shelfPerPage: 6,
+      currentSeason: current.season,
+      currentYear: current.year,
+      nextSeason: next.season,
+      nextYear: next.year,
+    },
+    "home",
+  );
 
   if (
     !data.trending ||
@@ -567,6 +575,7 @@ export async function fetchMediaPage(input: MediaPageInput): Promise<AniListPage
   const data = await anilist<{ Page: AniListPage | null }>(
     MEDIA_PAGE_QUERY,
     variables,
+    "media_page",
   );
 
   if (!data.Page) {
@@ -586,6 +595,7 @@ export async function fetchMediaMalId(id: number): Promise<number | null> {
   const data = await anilist<{ Media: { idMal: number | null } | null }>(
     MEDIA_MAL_ID_QUERY,
     { id },
+    "media_mal_id",
   );
 
   return data.Media?.idMal ?? null;
@@ -595,6 +605,7 @@ export async function fetchMediaBasic(id: number): Promise<AniListMediaBasic> {
   const data = await anilist<{ Media: AniListMediaBasic | null }>(
     MEDIA_BASIC_QUERY,
     { id },
+    "media_basic",
   );
 
   if (!data.Media) {
@@ -622,6 +633,7 @@ export async function fetchMediaDetail(
       charactersPerPage: options.charactersPerPage ?? 25,
       recommendationsPerPage: options.recommendationsPerPage ?? 12,
     },
+    "media_detail",
   );
 
   if (!data.Media) {

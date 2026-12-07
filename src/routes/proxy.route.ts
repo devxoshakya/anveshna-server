@@ -1,5 +1,13 @@
 import { Hono } from "hono";
 import { describeRoute, resolver } from "hono-openapi";
+import {
+  instrumentStreamedResponse,
+  proxyFailureReason,
+  recordProxyBytes,
+  recordProxyFailure,
+  recordProxyRequest,
+  type ProxyRoute,
+} from "../lib/metrics";
 import { requestBaseUrl } from "../lib/url";
 import { validateQuery } from "../lib/validate";
 import { ErrorSchema } from "../schemas/error";
@@ -15,6 +23,24 @@ import {
 } from "../services/proxy";
 
 export const proxyRoutes = new Hono();
+
+/** One success/error observation and one duration per proxy request. */
+function proxyTimer(route: ProxyRoute) {
+  const started = performance.now();
+  const seconds = () => (performance.now() - started) / 1_000;
+
+  return {
+    started,
+    success(bytes = 0) {
+      recordProxyRequest(route, "success", seconds());
+      recordProxyBytes(route, bytes);
+    },
+    failure(error: unknown) {
+      recordProxyRequest(route, "error", seconds());
+      recordProxyFailure(route, proxyFailureReason(error));
+    },
+  };
+}
 
 proxyRoutes.get(
   "/hls",
@@ -38,6 +64,7 @@ proxyRoutes.get(
   validateQuery(proxyQuerySchema),
   async (c) => {
     const { url, ref } = c.req.valid("query");
+    const timer = proxyTimer("hls");
     try {
       const playlist = await fetchText(url, ref);
       const rewritten = rewriteHlsPlaylist(
@@ -48,8 +75,10 @@ proxyRoutes.get(
       );
       c.header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
       c.header("Cache-Control", "public, max-age=30");
+      timer.success(Buffer.byteLength(rewritten));
       return c.body(rewritten);
     } catch (error) {
+      timer.failure(error);
       return c.json(
         {
           error: {
@@ -85,12 +114,16 @@ proxyRoutes.get(
   validateQuery(proxyQuerySchema),
   async (c) => {
     const { url, ref } = c.req.valid("query");
+    const timer = proxyTimer("subtitle");
     try {
       const text = await fetchText(url, ref);
+      const vtt = srtToVtt(text);
       c.header("Content-Type", "text/vtt; charset=utf-8");
       c.header("Cache-Control", "public, max-age=3600");
-      return c.body(srtToVtt(text));
+      timer.success(Buffer.byteLength(vtt));
+      return c.body(vtt);
     } catch (error) {
+      timer.failure(error);
       return c.json(
         {
           error: {
@@ -128,6 +161,7 @@ proxyRoutes.get(
   validateQuery(proxyVideoQuerySchema),
   async (c) => {
     const { url, ref } = c.req.valid("query");
+    const timer = proxyTimer("segment");
     try {
       const upstream = await fetchVideo(url, c.req.header("range"), ref);
       const headers = new Headers();
@@ -147,11 +181,17 @@ proxyRoutes.get(
         upstream.headers.get("cache-control") ?? "public, max-age=300",
       );
       headers.set("Access-Control-Allow-Origin", "*");
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers,
-      });
+      timer.success();
+      return instrumentStreamedResponse(
+        "segment",
+        new Response(upstream.body, {
+          status: upstream.status,
+          headers,
+        }),
+        timer.started,
+      );
     } catch (error) {
+      timer.failure(error);
       return c.json(
         {
           error: {
@@ -189,6 +229,7 @@ proxyRoutes.get(
   validateQuery(proxyVideoQuerySchema),
   async (c) => {
     const { url, ref } = c.req.valid("query");
+    const timer = proxyTimer("video");
     try {
       const upstream = await fetchVideo(url, c.req.header("range"), ref);
       const headers = new Headers();
@@ -205,11 +246,17 @@ proxyRoutes.get(
         if (value) headers.set(name, value);
       }
       headers.set("Access-Control-Allow-Origin", "*");
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers,
-      });
+      timer.success();
+      return instrumentStreamedResponse(
+        "video",
+        new Response(upstream.body, {
+          status: upstream.status,
+          headers,
+        }),
+        timer.started,
+      );
     } catch (error) {
+      timer.failure(error);
       return c.json(
         {
           error: {

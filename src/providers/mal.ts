@@ -3,7 +3,7 @@ import { makeClient } from "./http";
 import { cacheGet, cacheSet } from "./cache";
 
 const BASE = "https://myanimelist.net";
-const http = makeClient(BASE, `${BASE}/`);
+const http = makeClient(BASE, `${BASE}/`, "mal");
 
 export type MalMetadata = {
   malId: number;

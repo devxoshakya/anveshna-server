@@ -1,4 +1,5 @@
 import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
+import { recordProviderFallback } from "../lib/metrics";
 import { mapAnimeSummary } from "../mappers/detail";
 import {
   getAnikotoEpisodes,
@@ -394,6 +395,15 @@ export async function loadAnimeEpisodes(
     const anikotoProbe = wantsAnikoto ? probes[index] : null;
     const tmdb = tmdbByNumber.get(bucket.number) ?? null;
     const malRow = malByNumber.get(bucket.number) ?? null;
+
+    if (
+      !tmdb &&
+      (malRow ||
+        bucket.streamingTitle ||
+        isUsefulTitle(bucket.anikoto?.title))
+    ) {
+      recordProviderFallback("tmdb", "episode_metadata");
+    }
 
     const megaplayAvailable =
       bucket.number <= aired &&
