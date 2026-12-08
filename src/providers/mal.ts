@@ -288,21 +288,21 @@ export async function getMalMetadata(
   malId: number,
 ): Promise<MalMetadata | null> {
   const cacheKey = `mal:meta:${malId}`;
-  const cached = cacheGet<MalMetadata>(cacheKey);
+  const cached = await cacheGet<MalMetadata>(cacheKey);
   if (cached) return cached;
 
   const result = await malQueue.add(() => scrapeMetadata(malId));
-  if (result) cacheSet(cacheKey, result, "mapping");
+  if (result) await cacheSet(cacheKey, result, "mapping");
   return result;
 }
 
 export async function getMalPictures(malId: number): Promise<MalPicture[]> {
   const cacheKey = `mal:pictures:${malId}`;
-  const cached = cacheGet<MalPicture[]>(cacheKey);
+  const cached = await cacheGet<MalPicture[]>(cacheKey);
   if (cached) return cached;
 
   const result = await malQueue.add(() => scrapePictures(malId));
-  cacheSet(cacheKey, result, "mapping");
+  await cacheSet(cacheKey, result, "mapping");
   return result;
 }
 
@@ -310,11 +310,11 @@ export async function getMalEpisodes(malId: number): Promise<MalEpisode[]> {
   if (!Number.isInteger(malId) || malId <= 0) return [];
 
   const cacheKey = `mal:episodes:${malId}`;
-  const cached = cacheGet<MalEpisode[]>(cacheKey);
+  const cached = await cacheGet<MalEpisode[]>(cacheKey);
   if (cached) return cached;
 
   const result = await malQueue.add(() => scrapeEpisodes(malId));
-  cacheSet(cacheKey, result, "mapping");
+  await cacheSet(cacheKey, result, "mapping");
   return result;
 }
 

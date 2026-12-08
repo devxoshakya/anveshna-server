@@ -7,7 +7,7 @@ WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --production --frozen-lockfile
 
-# Keep TLS roots available for HTTPS upstreams and Cloudflare KV.
+# Keep TLS roots available for HTTPS upstreams (AniList, providers, TMDB).
 RUN apk add --no-cache ca-certificates
 
 ENV NODE_ENV=production
@@ -20,6 +20,7 @@ USER bun
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD bun -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-3000}/health" || exit 1
 
-CMD ["bun", "src/server.ts"]
+# --smol lowers the JIT heap ceiling for the 1 GB AMD host.
+CMD ["bun", "--smol", "src/server.ts"]

@@ -23,9 +23,12 @@ describe("structured logger", () => {
     expect(lines).toHaveLength(1);
     const entry = JSON.parse(lines[0]);
     expect(entry.service).toBe("anveshna-api");
-    expect(entry.level).toBe(30);
+    expect(entry.level).toBe("info");
     expect(entry.msg).toBe("request_completed");
     expect(entry.route).toBe("/api/home");
+    expect(entry.env).toBeTruthy();
+    expect(entry.version).toBeTruthy();
+    expect(entry.time).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   test("redacts credentials, tokens and stream URLs", async () => {

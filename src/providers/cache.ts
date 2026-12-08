@@ -1,74 +1,79 @@
-import {
-  recordCacheEviction,
-  recordCacheRequest,
-  recordCacheWrite,
-} from "../lib/metrics";
+import { rootLogger } from "../lib/logger";
+import { recordCacheRequest, recordCacheWrite } from "../lib/metrics";
+import { redisStore } from "../lib/redis";
 
-type CacheBucket = "mapping" | "episodes" | "stream";
+type CacheBucket = "mapping" | "episodes" | "stream" | "transient";
 
-type CacheEntry = {
-  value: unknown;
-  expiresAt: number;
-};
+function positiveTtl(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
 
 const TTL: Record<CacheBucket, number> = {
-  mapping: Number(process.env.CACHE_TTL_MAPPING ?? 86_400),
-  episodes: Number(process.env.CACHE_TTL_EPISODES ?? 3_600),
-  stream: Number(process.env.CACHE_TTL_STREAM ?? 300),
+  mapping: positiveTtl("CACHE_TTL_MAPPING", 604_800),
+  episodes: positiveTtl("CACHE_TTL_EPISODES", 3_600),
+  stream: positiveTtl("CACHE_TTL_STREAM", 300),
+  transient: positiveTtl("CACHE_TTL_TRANSIENT", 90),
 };
 
-const cache = new Map<string, CacheEntry>();
+const PREFIX = "provider:";
+let warned = false;
 
-function purgeExpired(): number {
-  const now = Date.now();
-  let removed = 0;
-  for (const [key, entry] of cache) {
-    if (entry.expiresAt <= now) {
-      cache.delete(key);
-      removed += 1;
-    }
-  }
-  return removed;
+type ProviderStore = {
+  get<T>(key: string): Promise<T | undefined>;
+  set(key: string, value: unknown, ttlSeconds: number): Promise<void>;
+};
+
+let store: ProviderStore | null = redisStore;
+
+/** Test hook: replace Redis with a bounded in-test map. */
+export function setProviderCacheStore(next: ProviderStore | null): void {
+  store = next;
+  warned = false;
 }
 
-export function cacheGet<T>(key: string): T | null {
-  const entry = cache.get(key);
-  if (!entry) {
-    recordCacheRequest("provider_memory", "miss");
-    return null;
-  }
-  if (entry.expiresAt <= Date.now()) {
-    cache.delete(key);
-    recordCacheRequest("provider_memory", "miss");
-    recordCacheEviction("provider_memory");
-    return null;
-  }
-  recordCacheRequest("provider_memory", "hit");
-  return entry.value as T;
+function warn(operation: string, error: unknown): void {
+  if (warned) return;
+  warned = true;
+  rootLogger.warn(
+    {
+      cacheLayer: "redis",
+      operation,
+      err: error,
+    },
+    "provider_cache_operation_failed",
+  );
 }
 
-export function cacheSet(
+/**
+ * Provider-level cache in Redis. Providers degrade to fetching upstream when
+ * the cache is unavailable; the response cache in front of them is what
+ * prevents an outage from turning into unbounded upstream work.
+ */
+export async function cacheGet<T>(key: string): Promise<T | null> {
+  if (!store) return null;
+  try {
+    const value = await store.get<T>(`${PREFIX}${key}`);
+    recordCacheRequest("redis", value === undefined ? "miss" : "hit");
+    return value ?? null;
+  } catch (error) {
+    recordCacheRequest("redis", "error");
+    warn("read", error);
+    return null;
+  }
+}
+
+export async function cacheSet(
   key: string,
   value: unknown,
   bucket: CacheBucket = "mapping",
-): void {
-  // Keep the in-memory store bounded. The scrapers use short-lived keys
-  // (title searches, episode lists, resolved streams), so a modest ceiling is
-  // enough for a single long-running Node process.
-  if (cache.size > 2_000) {
-    recordCacheEviction("provider_memory", purgeExpired());
+): Promise<void> {
+  if (!store) return;
+  try {
+    await store.set(`${PREFIX}${key}`, value, TTL[bucket]);
+    recordCacheWrite("redis", "success");
+  } catch (error) {
+    recordCacheWrite("redis", "error");
+    warn("write", error);
   }
-  cache.set(key, {
-    value,
-    expiresAt: Date.now() + TTL[bucket] * 1_000,
-  });
-  recordCacheWrite("provider_memory", "success");
-}
-
-export function cacheDel(key: string): void {
-  cache.delete(key);
-}
-
-export function cacheStats(): { size: number; keys: string[] } {
-  return { size: cache.size, keys: [...cache.keys()] };
 }

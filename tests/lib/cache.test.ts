@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { CacheUnavailableError } from "../../src/lib/errors";
 import {
   cacheKey,
   ResponseCache,
@@ -26,8 +27,8 @@ function fakeBackend(initial: Record<string, unknown> = {}) {
 }
 
 describe("response cache", () => {
-  test("returns the L1 hit without touching KV or the loader", async () => {
-    const { backend, gets } = fakeBackend();
+  test("stores the value in Redis and serves the next request from it", async () => {
+    const { backend, gets, sets } = fakeBackend();
     let loads = 0;
     const cache = new ResponseCache({ enabled: true, backend });
 
@@ -43,12 +44,15 @@ describe("response cache", () => {
     expect(first).toEqual({ id: 1 });
     expect(second).toEqual({ id: 1 });
     expect(loads).toBe(1);
-    expect(gets).toHaveLength(1);
+    expect(gets).toEqual(["detail:1", "detail:1"]);
+    expect(sets).toEqual([
+      { key: "detail:1", value: { id: 1 }, ttl: 60 },
+    ]);
   });
 
-  test("reads a KV hit and skips the loader", async () => {
+  test("reads a Redis hit and skips the loader", async () => {
     const { backend } = fakeBackend({
-      "anveshna:v1:detail:1": { id: 1, cached: true },
+      "detail:1": { id: 1, cached: true },
     });
     let loads = 0;
     const cache = new ResponseCache({ enabled: true, backend });
@@ -60,21 +64,6 @@ describe("response cache", () => {
 
     expect(result).toEqual({ id: 1, cached: true });
     expect(loads).toBe(0);
-  });
-
-  test("stores the TTL in milliseconds and uses the full key prefix", async () => {
-    const { backend, sets } = fakeBackend();
-    const cache = new ResponseCache({ enabled: true, backend });
-
-    await cache.getOrSet("streams:1", 300, async () => ({ ok: true }));
-
-    expect(sets).toEqual([
-      {
-        key: "anveshna:v1:streams:1",
-        value: { ok: true },
-        ttl: 300_000,
-      },
-    ]);
   });
 
   test("uses a TTL computed from the stored value", async () => {
@@ -92,7 +81,7 @@ describe("response cache", () => {
       async () => ({ partial: false }),
     );
 
-    expect(sets.map((set) => set.ttl)).toEqual([30_000, 3_600_000]);
+    expect(sets.map((set) => set.ttl)).toEqual([30, 3_600]);
   });
 
   test("falls back to one second for an invalid TTL", async () => {
@@ -101,7 +90,7 @@ describe("response cache", () => {
 
     await cache.getOrSet("home", () => 0, async () => ({ ok: true }));
 
-    expect(sets[0].ttl).toBe(1_000);
+    expect(sets[0].ttl).toBe(1);
   });
 
   test("deduplicates concurrent misses", async () => {
@@ -125,45 +114,41 @@ describe("response cache", () => {
     expect(loads).toBe(1);
   });
 
-  test("expires L1 entries and reloads after the TTL", async () => {
-    let now = 1_000;
-    let loads = 0;
-    const cache = new ResponseCache({
-      enabled: true,
-      backend: null,
-      l1TtlSeconds: 10,
-      now: () => now,
-    });
-
-    await cache.getOrSet("search", 60, async () => {
-      loads += 1;
-      return { loads };
-    });
-
-    now += 11_000;
-
-    const result = await cache.getOrSet("search", 60, async () => {
-      loads += 1;
-      return { loads };
-    });
-
-    expect(result).toEqual({ loads: 2 });
-  });
-
-  test("falls back to the loader when KV reads fail", async () => {
+  test("fails closed with CacheUnavailableError when Redis reads fail", async () => {
     const backend: CacheBackend = {
       get: async () => {
-        throw new Error("kv down");
+        throw new Error("redis down");
       },
       set: async () => true,
     };
     const cache = new ResponseCache({ enabled: true, backend });
 
-    const result = await cache.getOrSet("detail:1", 60, async () => ({
-      id: 1,
-    }));
+    await expect(
+      cache.getOrSet("detail:1", 60, async () => ({ id: 1 })),
+    ).rejects.toBeInstanceOf(CacheUnavailableError);
 
-    expect(result).toEqual({ id: 1 });
+    // The breaker must not call Redis (or the loader) again immediately.
+    await expect(
+      cache.getOrSet("detail:2", 60, async () => ({ id: 2 })),
+    ).rejects.toBeInstanceOf(CacheUnavailableError);
+  });
+
+  test("caps distinct in-flight keys", async () => {
+    const { backend } = fakeBackend();
+    const cache = new ResponseCache({
+      enabled: true,
+      backend,
+      maxInflightKeys: 1,
+    });
+
+    const slow = new Promise<{ id: number }>(() => undefined);
+    const first = cache.getOrSet("a", 60, () => slow);
+    await Bun.sleep(0);
+    await expect(
+      cache.getOrSet("b", 60, async () => ({ id: 2 })),
+    ).rejects.toThrow("distinct cache keys");
+
+    void first.catch(() => undefined);
   });
 
   test("does nothing when caching is disabled", async () => {

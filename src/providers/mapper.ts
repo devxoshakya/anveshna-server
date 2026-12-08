@@ -118,7 +118,7 @@ export async function getSiteIds(
   if (!Number.isInteger(anilistId) || anilistId <= 0) return null;
 
   const cacheKey = `siteids:${anilistId}`;
-  const cached = cacheGet<SiteIds>(cacheKey);
+  const cached = await cacheGet<SiteIds>(cacheKey);
   if (cached) {
     return enrich(cached, source);
   }
@@ -144,7 +144,7 @@ export async function getSiteIds(
   };
 
   await enrich(result, source);
-  if (result.title !== "Unknown") cacheSet(cacheKey, result, "mapping");
+  if (result.title !== "Unknown") await cacheSet(cacheKey, result, "mapping");
   return result;
 }
 
@@ -159,7 +159,7 @@ export async function getSiteIdsByMal(
   if (!Number.isInteger(malId) || malId <= 0) return null;
 
   const cacheKey = `siteids:mal:${malId}`;
-  const cached = cacheGet<SiteIds>(cacheKey);
+  const cached = await cacheGet<SiteIds>(cacheKey);
   if (cached) return enrich(cached, source);
 
   const details = await getMalMetadata(malId).catch(() => null);
@@ -178,6 +178,6 @@ export async function getSiteIdsByMal(
   };
 
   await enrich(result, source);
-  cacheSet(cacheKey, result, "mapping");
+  await cacheSet(cacheKey, result, "mapping");
   return result;
 }

@@ -5,6 +5,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { generateSpecs, type GenerateSpecOptions } from "hono-openapi";
 import { rootLogger } from "./lib/logger";
+import { CacheUnavailableError, OverloadError } from "./lib/errors";
 import {
   metricsHandler,
   registerHttpMetrics,
@@ -130,19 +131,26 @@ app.notFound((c) =>
       },
     },
     404,
+    { "Cache-Control": "no-store" },
   ),
 );
 
 app.onError((error, c) => {
+  // Route handlers set public cache headers before the controller runs; an
+  // error response must never inherit them.
+  c.header("Cache-Control", "no-store");
   // The request log is the single place an error is logged. onError only
   // records its kind and a redaction-safe shape for that one log line.
   const record = (kind: string) => {
     c.set("errorKind", kind);
-    c.set("error", {
-      type: error.name,
-      message: error.message,
-      ...(kind === "internal" && error.stack ? { stack: error.stack } : {}),
-    });
+    // Internal failures log the real Error so pino's serializer emits the
+    // stack under `err`. Expected 4xx paths log a small redaction-safe shape.
+    c.set(
+      "error",
+      kind === "internal"
+        ? error
+        : { type: error.name, message: error.message },
+    );
   };
 
   if (error instanceof NotFoundError) {
@@ -150,6 +158,34 @@ app.onError((error, c) => {
     return c.json(
       { error: { code: "NOT_FOUND", message: error.message } },
       404,
+    );
+  }
+
+  if (error instanceof CacheUnavailableError) {
+    record("cache_unavailable");
+    c.header("Retry-After", String(error.retryAfterSeconds));
+    return c.json(
+      {
+        error: {
+          code: error.code,
+          message: "Cache is unavailable. Try again shortly.",
+        },
+      },
+      503,
+    );
+  }
+
+  if (error instanceof OverloadError) {
+    record("overloaded");
+    c.header("Retry-After", String(error.retryAfterSeconds));
+    return c.json(
+      {
+        error: {
+          code: error.code,
+          message: "Server is busy. Try again shortly.",
+        },
+      },
+      503,
     );
   }
 

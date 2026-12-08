@@ -19,36 +19,34 @@ async function metricValue(
 }
 
 function fakeBackend(getResult?: () => Promise<unknown>): CacheBackend {
+  const values = new Map<string, unknown>();
   return {
     get: <T>(key: string) =>
-      (getResult ? getResult() : Promise.resolve(undefined)) as Promise<T | undefined>,
-    set: async () => true,
+      (getResult
+        ? getResult()
+        : Promise.resolve(values.get(key))) as Promise<T | undefined>,
+    set: async (key, value) => {
+      values.set(key, value);
+      return true;
+    },
   };
 }
 
 describe("response cache metrics", () => {
-  test("records L1 misses, L2 misses, L2 writes and L1 hits", async () => {
+  test("records Redis misses, writes and hits", async () => {
     const cache = new ResponseCache({
       enabled: true,
       backend: fakeBackend(),
       now: () => 1,
     });
 
-    const l1MissBefore = await metricValue("anveshna_cache_requests_total", {
-      layer: "l1",
-      result: "miss",
-    });
-    const l2MissBefore = await metricValue("anveshna_cache_requests_total", {
-      layer: "l2",
+    const missBefore = await metricValue("anveshna_cache_requests_total", {
+      layer: "redis",
       result: "miss",
     });
     const writeBefore = await metricValue("anveshna_cache_writes_total", {
-      layer: "l2",
+      layer: "redis",
       result: "success",
-    });
-    const hitBefore = await metricValue("anveshna_cache_requests_total", {
-      layer: "l1",
-      result: "hit",
     });
 
     await cache.getOrSet("metrics:miss", 60, async () => ({ value: 1 }));
@@ -57,75 +55,62 @@ describe("response cache metrics", () => {
 
     expect(
       await metricValue("anveshna_cache_requests_total", {
-        layer: "l1",
+        layer: "redis",
         result: "miss",
       }),
-    ).toBe(l1MissBefore + 1);
-    expect(
-      await metricValue("anveshna_cache_requests_total", {
-        layer: "l2",
-        result: "miss",
-      }),
-    ).toBe(l2MissBefore + 1);
+    ).toBe(missBefore + 1);
     expect(
       await metricValue("anveshna_cache_writes_total", {
-        layer: "l2",
+        layer: "redis",
         result: "success",
       }),
     ).toBe(writeBefore + 1);
-    expect(
-      await metricValue("anveshna_cache_requests_total", {
-        layer: "l1",
-        result: "hit",
-      }),
-    ).toBe(hitBefore + 1);
-    expect(await metricValue("anveshna_cache_l1_entries")).toBeGreaterThan(0);
   });
 
-  test("records a KV read hit", async () => {
+  test("records a Redis read hit", async () => {
     const cache = new ResponseCache({
       enabled: true,
       backend: fakeBackend(async () => ({ cached: true })),
     });
 
     const before = await metricValue("anveshna_cache_requests_total", {
-      layer: "l2",
+      layer: "redis",
       result: "hit",
     });
 
-    const value = await cache.getOrSet("metrics:kv-hit", 60, async () => ({
+    const value = await cache.getOrSet("metrics:redis-hit", 60, async () => ({
       cached: false,
     }));
     expect(value).toEqual({ cached: true });
 
     expect(
       await metricValue("anveshna_cache_requests_total", {
-        layer: "l2",
+        layer: "redis",
         result: "hit",
       }),
     ).toBe(before + 1);
   });
 
-  test("records a failed KV read and still falls back to the loader", async () => {
+  test("records a failed Redis read", async () => {
     const cache = new ResponseCache({
       enabled: true,
       backend: fakeBackend(async () => {
-        throw new Error("kv down");
+        throw new Error("redis down");
       }),
     });
 
     const before = await metricValue("anveshna_cache_requests_total", {
-      layer: "l2",
+      layer: "redis",
       result: "error",
     });
 
-    expect(
-      await cache.getOrSet("metrics:kv-error", 60, async () => "loaded"),
-    ).toBe("loaded");
+    await expect(
+      cache.getOrSet("metrics:redis-error", 60, async () => "loaded"),
+    ).rejects.toThrow();
 
     expect(
       await metricValue("anveshna_cache_requests_total", {
-        layer: "l2",
+        layer: "redis",
         result: "error",
       }),
     ).toBe(before + 1);
@@ -149,25 +134,5 @@ describe("response cache metrics", () => {
     expect(
       await metricValue("anveshna_cache_inflight_dedupes_total"),
     ).toBe(before + 1);
-  });
-
-  test("counts L1 entries evicted under size pressure", async () => {
-    const cache = new ResponseCache({
-      enabled: true,
-      backend: fakeBackend(),
-      maxEntries: 1,
-      l1TtlSeconds: 60,
-    });
-
-    const before = await metricValue("anveshna_cache_evictions_total", {
-      layer: "l1",
-    });
-
-    await cache.getOrSet("metrics:one", 60, async () => 1);
-    await cache.getOrSet("metrics:two", 60, async () => 2);
-
-    expect(
-      await metricValue("anveshna_cache_evictions_total", { layer: "l1" }),
-    ).toBeGreaterThan(before);
   });
 });

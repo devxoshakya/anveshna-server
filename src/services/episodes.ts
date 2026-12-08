@@ -1,4 +1,5 @@
 import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
+import { OverloadError } from "../lib/errors";
 import { recordProviderFallback } from "../lib/metrics";
 import { mapAnimeSummary } from "../mappers/detail";
 import {
@@ -65,7 +66,7 @@ const GENERIC_TITLE = /^Episode\s+\d+(?:\.\d+)?$/i;
 const PROVIDER_PROBE_LIMIT = 50;
 const METADATA_LIMIT = 100;
 /** Network fan-out for the per-episode TMDB/MegaPlay/Anikoto lookups. */
-const PROBE_CONCURRENCY = 6;
+const PROBE_CONCURRENCY = 2;
 /**
  * TMDB drops connections when a single request fans out too far, but 4 left
  * most of a 64-episode list waiting. 6 is the measured point where parallel
@@ -77,6 +78,17 @@ const PARTIAL_PAYLOAD_TTL = 30;
 
 function isUsefulTitle(title: string | null | undefined): title is string {
   return Boolean(title && title.trim() && !GENERIC_TITLE.test(title.trim()));
+}
+
+/** Per-episode failures degrade to metadata fallbacks; overload does not. */
+function degradeToNull(error: unknown): null {
+  if (error instanceof OverloadError) throw error;
+  return null;
+}
+
+function degradeToEmpty(error: unknown): never[] {
+  if (error instanceof OverloadError) throw error;
+  return [];
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -171,7 +183,7 @@ async function probeAnikotoServers(
   if (!bucket.anikoto) return null;
   const servers = await deps
     .getAnikotoServers(bucket.anikoto.id)
-    .catch(() => []);
+    .catch(degradeToEmpty);
   return serverCounts(servers);
 }
 
@@ -245,8 +257,13 @@ export async function getAnimeEpisodesEntry(
   // metadata flag, v3 hides unaired episodes.
   return responseCache.getOrSet(
     cacheKey(`episodes:v3:${anilistId}`, { provider, probe }),
-    (value: EpisodePayload) =>
-      value.partial ? PARTIAL_PAYLOAD_TTL : CACHE_TTL.episodes,
+    (value: EpisodePayload) => {
+      if (value.partial) return PARTIAL_PAYLOAD_TTL;
+      const status = value.data.anime.status;
+      return status === "RELEASING" || status === "HIATUS"
+        ? CACHE_TTL.episodes
+        : CACHE_TTL.episodesCompleted;
+    },
     () => loadAnimeEpisodes(anilistId, provider, probe, deps),
   );
 }
@@ -286,7 +303,7 @@ export async function loadAnimeEpisodes(
     (number) =>
       deps
         .getMegaPlayEpisodeAvailability(malId, anilistId, number)
-        .catch(() => null),
+        .catch(degradeToNull),
   );
 
   // Anikoto is the only title-based provider left, so the mapping is skipped
@@ -300,15 +317,19 @@ export async function loadAnimeEpisodes(
             // The media payload already carries the title and MAL id.
             siteIdHint(media),
           )
-          .catch(() => null)
+          .catch(degradeToNull)
       : Promise.resolve(null),
-    malId ? deps.getMalMetadata(malId).catch(() => null) : Promise.resolve(null),
-    malId ? deps.getMalEpisodes(malId).catch(() => []) : Promise.resolve([]),
+    malId
+      ? deps.getMalMetadata(malId).catch(degradeToNull)
+      : Promise.resolve(null),
+    malId ? deps.getMalEpisodes(malId).catch(degradeToEmpty) : Promise.resolve([]),
   ]);
 
   const anikotoEpisodes: ProviderEpisode[] =
     wantsAnikoto && siteIds?.siteIds.anikoto
-      ? await deps.getAnikotoEpisodes(siteIds.siteIds.anikoto).catch(() => [])
+      ? await deps
+          .getAnikotoEpisodes(siteIds.siteIds.anikoto)
+          .catch(degradeToEmpty)
       : [];
 
   const buckets = new Map<number, EpisodeBucket>();
@@ -367,7 +388,10 @@ export async function loadAnimeEpisodes(
       deps
         .lookupTmdbEpisode(animeTitle, bucket.number, seasonYear)
         .catch(
-          (): TmdbEpisodeLookupResult => ({ data: null, transient: true }),
+          (error): TmdbEpisodeLookupResult => {
+            if (error instanceof OverloadError) throw error;
+            return { data: null, transient: true };
+          },
         ),
     ),
     mapLimit(ordered.slice(0, probeLength), PROBE_CONCURRENCY, (bucket) =>

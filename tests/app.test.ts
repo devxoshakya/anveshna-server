@@ -54,6 +54,7 @@ describe("app wiring", () => {
   test("returns a JSON 404", async () => {
     const response = await app.request("/api/nope");
     expect(response.status).toBe(404);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
 
     const body = (await response.json()) as {
       error: { code: string };

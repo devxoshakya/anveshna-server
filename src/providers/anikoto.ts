@@ -168,7 +168,7 @@ export function scoreTitle(query: string, title: string): number {
 
 export async function searchAnikoto(query: string): Promise<AnikotoSearchResult[]> {
   const cacheKey = `anikoto:search:${query.toLowerCase().trim()}`;
-  const cached = cacheGet<AnikotoSearchResult[]>(cacheKey);
+  const cached = await cacheGet<AnikotoSearchResult[]>(cacheKey);
   if (cached) return cached;
 
   const res = await http.get('/filter', { params: { keyword: query } });
@@ -193,7 +193,7 @@ export async function searchAnikoto(query: string): Promise<AnikotoSearchResult[
     }
   );
 
-  cacheSet(cacheKey, results, 'episodes');
+  await cacheSet(cacheKey, results, 'episodes');
   return results;
 }
 
@@ -298,7 +298,7 @@ interface RawEpisode {
 
 async function fetchRawEpisodes(slug: string): Promise<RawEpisode[]> {
   const cacheKey = `anikoto:eps:${slug}`;
-  const cached = cacheGet<RawEpisode[]>(cacheKey);
+  const cached = await cacheGet<RawEpisode[]>(cacheKey);
   if (cached) return cached;
 
   const res = await http.get(`/watch/${slug}`);
@@ -340,7 +340,7 @@ async function fetchRawEpisodes(slug: string): Promise<RawEpisode[]> {
   });
 
   const unique = Array.from(new Map(episodes.map((ep) => [ep.num, ep])).values()).sort((a, b) => a.num - b.num);
-  if (unique.length > 0) cacheSet(cacheKey, unique, 'episodes');
+  if (unique.length > 0) await cacheSet(cacheKey, unique, 'episodes');
   return unique;
 }
 
@@ -365,7 +365,7 @@ export async function getAnikotoEpisodesById(idOrSlug: string): Promise<AnikotoE
   if (!/^\d+$/.test(identifier)) return getAnikotoEpisodes(identifier);
 
   const cacheKey = `anikoto:eps:id:${identifier}`;
-  const cached = cacheGet<AnikotoEpisode[]>(cacheKey);
+  const cached = await cacheGet<AnikotoEpisode[]>(cacheKey);
   if (cached) return cached;
 
   const response = await ajax.get(`/ajax/episode/list/${encodeURIComponent(identifier)}`);
@@ -406,7 +406,7 @@ export async function getAnikotoEpisodesById(idOrSlug: string): Promise<AnikotoE
       title: ep.title,
     };
   });
-  if (result.length) cacheSet(cacheKey, result, 'episodes');
+  if (result.length) await cacheSet(cacheKey, result, 'episodes');
   return result;
 }
 
