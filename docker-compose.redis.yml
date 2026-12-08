@@ -1,0 +1,30 @@
+# Local Redis for development and integration checks only.
+#
+#   docker compose -f docker-compose.redis.yml up -d
+#   REDIS_URL=redis://127.0.0.1:6379 bun run dev
+#   docker compose -f docker-compose.redis.yml down
+#
+# No persistence and no public bind: this is not the production cache.
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "256mb",
+        "--maxmemory-policy",
+        "allkeys-lfu",
+      ]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

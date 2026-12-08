@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 
 type Handler = () => any;
 
+process.env.CACHE_DISABLED = "1";
+
 const calls: string[] = [];
 let routes: Record<string, Handler> = {};
 
@@ -24,7 +26,7 @@ const axiosGet = mock(async (url: string) => {
 mock.module("axios", () => ({ default: { get: axiosGet } }));
 
 const { getTmdbEpisodeData } = await import("../../src/providers/tmdb");
-const { cacheDel, cacheStats } = await import("../../src/providers/cache");
+const { setProviderCacheStore } = await import("../../src/providers/cache");
 
 process.env.TMDB_API_KEY = "test-key";
 
@@ -50,11 +52,41 @@ const still = (name: string, airDate: string) => ({
 beforeEach(() => {
   calls.length = 0;
   routes = {};
-  for (const key of cacheStats().keys) cacheDel(key);
+  const values = new Map<string, unknown>();
+  setProviderCacheStore({
+    get: <T>(key: string) => Promise.resolve(values.get(key) as T | undefined),
+    set: async (key, value) => {
+      values.set(key, value);
+    },
+  });
 });
 
-describe("getTmdbEpisodeData season-year lookup", () => {
-  test("resolves a season whose listing has no air date", async () => {
+test("shares one in-flight request for identical episode builds", async () => {
+  routes = {
+    "/search/tv": search,
+    "/tv/1": () => ({
+      data: {
+        seasons: [
+          { season_number: 1, episode_count: 12, air_date: "2024-01-07" },
+        ],
+      },
+    }),
+    "/tv/1/season/1/episode/1": () =>
+      still("Shared Inflight", "2024-01-07"),
+  };
+
+  const [first, second] = await Promise.all([
+    getTmdbEpisodeData("Test Anime", 1, 2024),
+    getTmdbEpisodeData("Test Anime", 1, 2024),
+  ]);
+
+  expect(first?.title).toBe("Shared Inflight");
+  expect(second?.title).toBe("Shared Inflight");
+  expect(calls.filter((path) => path === "/search/tv")).toHaveLength(1);
+  expect(episodeCalls()).toBe(1);
+});
+
+describe("getTmdbEpisodeData season-year lookup", () => {  test("resolves a season whose listing has no air date", async () => {
     routes = {
       "/search/tv": search,
       "/tv/1": () => ({
@@ -242,7 +274,7 @@ describe("getTmdbEpisodeData upstream failures", () => {
     expect(data?.title).toBe("Recovered");
     expect(
       calls.filter((path) => path === "/search/tv").length,
-    ).toBeGreaterThan(3);
+    ).toBe(3);
   });
 
   test("does not cache an episode result when the season list failed", async () => {

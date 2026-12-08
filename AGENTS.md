@@ -84,7 +84,7 @@ src/
     detail.ts                 Detail sections and compact relation media
   providers/
     http.ts                   Axios clients for provider origins
-    cache.ts                  In-memory TTL cache
+    cache.ts                  Redis-backed provider cache (async get/set)
     mapper.ts                 AniList/MAL -> provider titles and slugs
     anikoto.ts                Search, episodes, servers, stream resolution
     megaplay.ts               ID-native MegaPlay stream resolution
@@ -101,6 +101,11 @@ src/
   lib/
     validate.ts               Shared query/path validators + error envelope
     url.ts                    Public base URL for proxy links
+    cache.ts                  Redis-backed response cache + bounded in-flight dedupe
+    redis.ts                  Long-lived Bun Redis client, deadlines, key prefix
+    limiter.ts                Bounded provider/stream concurrency queues
+    errors.ts                 Cache/overload/rate-limit errors and statuses
+    rate-limit.ts             Per-client limits for expensive routes
     logger.ts                 Pino logger, redaction, request-scoped context
     metrics.ts                Shared registry, provider/cache/proxy metrics
     observability.ts          Request id, access logs, HTTP metrics, /metrics auth
@@ -385,18 +390,24 @@ missing times are `null`.
 
 ## Caching
 
-API responses use Cloudflare KV with a small in-process L1 cache. Configure
-`CF_ACCOUNT_ID`, `CF_KV_NAMESPACE_ID`, and `CF_API_TOKEN` in `.env`. Without a
-token, API responses fall back to process-local caching. Cache entries expire
-according to the configured TTLs:
+API responses use Redis on the Ampere VM with a bounded in-flight dedupe map.
+Configure `REDIS_URL` in `.env`. Without it (tests/local), response caching is
+off and request paths run uncached. Cache entries expire according to the
+configured TTLs:
 
-- Mapping: 24 hours (`CACHE_TTL_MAPPING`). Also used by the in-process TMDB
+- Mapping / TMDB: 7 days (`CACHE_TTL_MAPPING`). Also used by the TMDB
   show/season cache.
-- Episode lists: 1 hour (`CACHE_TTL_EPISODES`). Also used by MegaPlay
-  availability, TMDB episode metadata and AniSkip lookups (in-process). A
-  payload whose TMDB metadata is incomplete (a transient upstream failure) is
-  cached for 30 seconds instead.
+- Anime metadata: 24 hours (`CACHE_TTL_DETAIL`).
+- Episode lists: 1 hour ongoing (`CACHE_TTL_EPISODES`), 24 hours completed
+  (`CACHE_TTL_EPISODES_COMPLETED`). A payload whose TMDB metadata is incomplete
+  is cached for 30 seconds instead.
+- Home/trending: 30 minutes. Search: 10 minutes.
 - Resolved streams: 5 minutes (`CACHE_TTL_STREAM`).
+- Negative/transient results: 90 seconds (`CACHE_TTL_TRANSIENT`).
+
+TTLs are jittered downward by 0-10%. A Redis read failure returns a controlled
+`503 CACHE_UNAVAILABLE` with `Retry-After`; a short breaker prevents an upstream
+storm. See `docs/REDIS_MIGRATION.md`.
 
 Response `Cache-Control`:
 
@@ -495,9 +506,10 @@ does not require Docker Compose there.
     `@scalar/hono-api-reference` renders `/docs` with the `mars` theme.
     `defaultValidationErrorResponse` is disabled because the app provides its
     own error envelope schema per route.
-19. **API responses use Cloudflare KV.** A small in-process cache avoids a KV
-    round trip for hot requests. API response TTLs are configurable via `.env`;
-    provider scraper internals still use short-lived in-memory caches.
+19. **API responses used Cloudflare KV (superseded by decision 33).** A small
+    in-process cache avoided a KV round trip for hot requests. API response TTLs
+    are configurable via `.env`; provider scraper internals now share the Redis
+    cache.
 20. **CORS is open and there is no auth.** The API is public, read-only, and
     serves no user data. Do not add `X-API-Key` compatibility unless a real
     private consumer appears.
@@ -567,7 +579,7 @@ does not require Docker Compose there.
     404 is. The episode cache key is the resolved TMDB show id + season hint, so
     look-alike titles never share an entry. `getAnimeEpisodesEntry` reports
     `partial` when any lookup was transient; the response is then cached for 30
-    seconds (KV and `Cache-Control`) instead of an hour, so a blank description
+    seconds (response cache and `Cache-Control`) instead of an hour, so a blank description
     or thumbnail heals on the next request. A show search that fails is not
     cached at all, and an episode with only an overview counts as usable
     metadata. MAL `aired` dates are normalized to ISO (`YYYY-MM-DD`) so clients
@@ -582,8 +594,8 @@ does not require Docker Compose there.
     `episodes:v3` so payloads built under the old rules cannot be served.
 30. **Latency work is measured, not guessed.** Detail starts the MAL scrape as
     soon as a small `idMal` query resolves (one extra AniList call per miss,
-    MAL runs alongside the detail query), the in-process cache window is 120s
-    (`CACHE_TTL_L1`) so only cold keys pay a KV read, MAL's scrape gap is 400ms
+    MAL runs alongside the detail query), the in-process cache window was 120s
+    (`CACHE_TTL_L1`, removed by decision 33), MAL's scrape gap is 400ms
     (`MAL_SCRAPE_DELAY_MS`), and Anikoto/TMDB fan out 6 wide. Responses are
     gzipped with Hono's `compress`, which skips 206s and video/segment content
     types. Do not lower the MAL gap or remove the proxy exclusions without
@@ -620,10 +632,36 @@ does not require Docker Compose there.
     provisioning path are deployment inputs, not repository constants; see
     `monitoring/DEPLOYMENT.md`.
 
+33. **Cache storage moved to Redis on Ampere.** Cloudflare KV and the provider
+    Map caches were removed after the December 8 OOM. One long-lived Bun Redis
+    client serves both response and provider data under `anveshna:v2:`. Redis
+    owns TTL/eviction; the app keeps only a bounded in-flight promise map. A
+    Redis read failure returns `503 CACHE_UNAVAILABLE` with `Retry-After` and a
+    short breaker, never an upstream fallback. TTLs are jittered downward so a
+    signed URL can never outlive its requested TTL. See
+    `docs/REDIS_MIGRATION.md`.
+
+34. **Work is bounded, not just cached.** Global provider concurrency (default
+    6) and stream concurrency (default 16) use bounded queues; queue-full or
+    wait-exceeded returns `503 OVERLOADED`. Expensive routes have per-client
+    limits (`429`). Episode probing starts at 2. Proxy redirects are followed
+    manually and each hop is re-validated, with an optional DNS guard. The
+    container has a 384m memory limit and `bun --smol`; the healthcheck uses
+    BusyBox `wget` so it does not start a second Bun process.
+
+35. **Log levels are strings.** Pino uses `formatters.level`, so every line has
+    `"level":"info"` (trace/debug/info/warn/error/fatal). Alloy promotes that
+    string to a low-cardinality label; numeric levels showed up as UNK in
+    Grafana. Base fields are `service`, `env`, `version`; request ids stay in
+    the body. Access logs carry method, route pattern, status, `duration_ms` and
+    cache hit/miss. `LOG_LEVEL` defaults to `info`; debug is opt-in.
+
 ## Out of scope / known limits
 
-- No durable cache and no background refresh.
-- No request-level rate limiting; Cloudflare/provider limits apply.
+- Redis is the only response cache; there is no background refresh.
+- Per-client rate limits are per process (`hono-rate-limiter` memory store);
+  multiple API replicas each enforce their own window. Use a shared store only
+  if the API scales horizontally.
 - No retry on AniList 429/5xx; the client gets a 502. Provider calls have
   per-request timeouts and per-server failures.
 - No image proxying; AniList/MAL CDN URLs are returned directly.

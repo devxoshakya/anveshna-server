@@ -61,7 +61,7 @@ export async function getSkipTimes(
   if (!Number.isInteger(episode) || episode < 1) return null;
 
   const cacheKey = `aniskip:${malId}:${episode}`;
-  const cached = cacheGet<{ skip: SkipTimes | null }>(cacheKey);
+  const cached = await cacheGet<{ skip: SkipTimes | null }>(cacheKey);
   if (cached) return cached.skip;
 
   try {
@@ -79,13 +79,13 @@ export async function getSkipTimes(
     );
 
     if (!response.data?.found) {
-      cacheSet(cacheKey, { skip: null }, "episodes");
+      await cacheSet(cacheKey, { skip: null }, "episodes");
       return null;
     }
 
     const skip = mapSkipTimes(response.data?.results);
     const hasTimes = Boolean(skip.intro || skip.outro);
-    cacheSet(cacheKey, { skip: hasTimes ? skip : null }, "episodes");
+    await cacheSet(cacheKey, { skip: hasTimes ? skip : null }, "episodes");
     return hasTimes ? skip : null;
   } catch {
     // Skip times are optional; a failed lookup must never fail a stream.

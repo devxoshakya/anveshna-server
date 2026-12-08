@@ -40,7 +40,18 @@ const REDACT_PATHS = [
 function loggerOptions(level: string): LoggerOptions {
   return {
     level,
-    base: { service: "anveshna-api" },
+    base: {
+      service: "anveshna-api",
+      env: process.env.DEPLOYMENT_ENV ?? process.env.NODE_ENV ?? "development",
+      version: process.env.APP_VERSION ?? "2.0.0",
+    },
+    // Grafana maps a string level; pino's default numeric level (30, 40, 50)
+    // shows up as UNK.
+    formatters: {
+      level(label) {
+        return { level: label };
+      },
+    },
     timestamp: pino.stdTimeFunctions.isoTime,
     redact: { paths: REDACT_PATHS, censor: "[REDACTED]" },
   };
@@ -96,6 +107,7 @@ export const rootLogger = await createLogger();
 type RequestLogContext = {
   requestId: string;
   logger: Logger;
+  cacheStatus?: "hit" | "miss" | "error" | "bypass";
 };
 
 /**
@@ -109,6 +121,18 @@ export function runWithRequestLog<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   return requestStorage.run(context, fn);
+}
+
+/** Mark the response cache outcome for the single access log line. */
+export function markCacheStatus(
+  status: NonNullable<RequestLogContext["cacheStatus"]>,
+): void {
+  const store = requestStorage.getStore();
+  if (store) store.cacheStatus = status;
+}
+
+export function currentCacheStatus(): RequestLogContext["cacheStatus"] {
+  return requestStorage.getStore()?.cacheStatus;
 }
 
 /** Logger for the current request, or the process logger outside one. */

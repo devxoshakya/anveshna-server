@@ -6,13 +6,13 @@ services:
     env_file: .env
     ports:
       - "${PORT:-3000}:${PORT:-3000}"
+    # Measured budget, not a guarantee. Pair with the provider/stream limits.
+    mem_limit: ${API_MEMORY_LIMIT:-384m}
     healthcheck:
       test:
         [
-          "CMD",
-          "bun",
-          "-e",
-          "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+          "CMD-SHELL",
+          "wget -q -O /dev/null \"http://127.0.0.1:${PORT:-3000}/health\" || exit 1",
         ]
       interval: 30s
       timeout: 5s

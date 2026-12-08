@@ -1,3 +1,4 @@
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
 function withRef(url: string, referer?: string | null): string {
@@ -218,6 +219,57 @@ export function assertSafeProxyUrl(raw: string): URL {
   return url;
 }
 
+function dnsGuardEnabled(): boolean {
+  if (process.env.PROXY_DNS_GUARD === "1") return true;
+  if (process.env.PROXY_DNS_GUARD === "0") return false;
+  return process.env.NODE_ENV !== "test";
+}
+
+/** Resolve a hostname and reject it when any answer is a private address. */
+async function assertPublicDns(url: URL): Promise<void> {
+  if (!dnsGuardEnabled() || isIP(url.hostname.replace(/^\[|\]$/g, ""))) return;
+
+  try {
+    const addresses = await lookup(url.hostname, { all: true });
+    if (addresses.some((entry) => isPrivateHost(entry.address))) {
+      throw new Error("Private network upstream URLs are not allowed");
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("Private network")) {
+      throw error;
+    }
+    // A resolver failure is not proof of a private target. The request still
+    // only reaches the host the URL names, and the VM egress rules are the
+    // stronger control.
+  }
+}
+
+/** Validate a target and cap redirect hops so each one is checked. */
+async function safeFetch(
+  raw: string,
+  init: RequestInit,
+  maxRedirects = 3,
+): Promise<Response> {
+  let current = assertSafeProxyUrl(raw);
+
+  for (let hop = 0; ; hop += 1) {
+    await assertPublicDns(current);
+    const response = await fetch(current, { ...init, redirect: "manual" });
+
+    const location = response.headers.get("location");
+    if (
+      hop >= maxRedirects ||
+      !location ||
+      ![301, 302, 303, 307, 308].includes(response.status)
+    ) {
+      return response;
+    }
+
+    await response.body?.cancel().catch(() => undefined);
+    current = assertSafeProxyUrl(new URL(location, current).toString());
+  }
+}
+
 function upstreamHeaders(referer?: string | null): HeadersInit {
   const headers: Record<string, string> = {
     "User-Agent": USER_AGENT,
@@ -242,13 +294,13 @@ export async function fetchText(
   referer?: string | null,
   timeoutMs = 15_000,
 ): Promise<string> {
-  const safeUrl = assertSafeProxyUrl(url);
-  const response = await fetch(safeUrl, {
+  const response = await safeFetch(url, {
     headers: upstreamHeaders(referer),
     signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`Upstream responded with ${response.status}`);
   }
 
@@ -261,7 +313,6 @@ export async function fetchVideo(
   referer?: string | null,
   headerTimeoutMs = 15_000,
 ): Promise<Response> {
-  const safeUrl = assertSafeProxyUrl(url);
   const headers = upstreamHeaders(referer);
   if (range) {
     (headers as Record<string, string>).Range = range;
@@ -274,7 +325,10 @@ export async function fetchVideo(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), headerTimeoutMs);
   try {
-    return await fetch(safeUrl, { headers, signal: controller.signal });
+    return await safeFetch(url, {
+      headers,
+      signal: controller.signal,
+    });
   } finally {
     clearTimeout(timer);
   }

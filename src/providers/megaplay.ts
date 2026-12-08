@@ -59,7 +59,7 @@ async function hasPlayer(
   type: 'sub' | 'dub',
 ): Promise<boolean> {
   const key = `megaplay:available:${target.kind}:${target.id}:${episode}:${type}`;
-  const cached = cacheGet<{ available: boolean }>(key);
+  const cached = await cacheGet<{ available: boolean }>(key);
   if (cached) return cached.available;
 
   try {
@@ -80,7 +80,7 @@ async function hasPlayer(
     );
     const html = typeof response.data === 'string' ? response.data : '';
     const available = /<title>[^<]*File\s+\d+/i.test(html);
-    cacheSet(key, { available }, 'episodes');
+    await cacheSet(key, { available }, 'episodes');
     return available;
   } catch {
     // A hard failure is not cached so a transient MegaPlay outage does not
@@ -150,7 +150,7 @@ export async function getMegaPlayStream(
         {
           provider: 'megaplay',
           status: error?.response?.status,
-          error: error?.message || String(error),
+          err: error,
         },
         'megaplay_player_resolution_failed',
       );

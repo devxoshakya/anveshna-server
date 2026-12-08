@@ -80,6 +80,10 @@ export function requestObservability(): MiddlewareHandler<AppEnv> {
 
     const requestId = requestIdFrom(c.req.header("x-request-id"));
     const logger = rootLogger.child({ requestId });
+    const logContext: { requestId: string; logger: Logger; cacheStatus?: "hit" | "miss" | "error" | "bypass" } = {
+      requestId,
+      logger,
+    };
     c.set("requestId", requestId);
     c.set("logger", logger);
     c.header("x-request-id", requestId);
@@ -90,7 +94,7 @@ export function requestObservability(): MiddlewareHandler<AppEnv> {
     httpInFlightGauge().inc();
 
     try {
-      await runWithRequestLog({ requestId, logger }, () => next());
+      await runWithRequestLog(logContext, () => next());
     } finally {
       httpInFlightGauge().dec();
 
@@ -125,10 +129,17 @@ export function requestObservability(): MiddlewareHandler<AppEnv> {
         ...(errorKind ? { errorKind } : {}),
       };
 
+      const cache = logContext.cacheStatus;
+      if (cache) fields.cache = cache;
+
       const error = c.get("error");
-      // "error" (not "err") keeps the structured type/message/stack shape;
-      // pino's err serializer only understands real Error instances.
-      if (error) fields.error = error;
+      // A real Error goes through pino's err serializer (stack included).
+      // Validation/not-found paths keep a small structured `error` object.
+      if (error instanceof Error) {
+        fields.err = error;
+      } else if (error) {
+        fields.error = error;
+      }
 
       if (status >= 500) {
         logger.error(fields, "request_failed");

@@ -9,6 +9,7 @@ import {
   type ProxyRoute,
 } from "../lib/metrics";
 import { requestBaseUrl } from "../lib/url";
+import { providerLimit, streamLimit } from "../lib/limiter";
 import { validateQuery } from "../lib/validate";
 import { ErrorSchema } from "../schemas/error";
 import {
@@ -66,7 +67,7 @@ proxyRoutes.get(
     const { url, ref } = c.req.valid("query");
     const timer = proxyTimer("hls");
     try {
-      const playlist = await fetchText(url, ref);
+      const playlist = await providerLimit.run(() => fetchText(url, ref));
       const rewritten = rewriteHlsPlaylist(
         playlist,
         url,
@@ -116,7 +117,7 @@ proxyRoutes.get(
     const { url, ref } = c.req.valid("query");
     const timer = proxyTimer("subtitle");
     try {
-      const text = await fetchText(url, ref);
+      const text = await providerLimit.run(() => fetchText(url, ref));
       const vtt = srtToVtt(text);
       c.header("Content-Type", "text/vtt; charset=utf-8");
       c.header("Cache-Control", "public, max-age=3600");
@@ -162,35 +163,12 @@ proxyRoutes.get(
   async (c) => {
     const { url, ref } = c.req.valid("query");
     const timer = proxyTimer("segment");
+    const release = await streamLimit.acquire();
+    let upstream: Response;
     try {
-      const upstream = await fetchVideo(url, c.req.header("range"), ref);
-      const headers = new Headers();
-      for (const name of [
-        "content-type",
-        "content-length",
-        "content-range",
-        "accept-ranges",
-        "etag",
-        "last-modified",
-      ]) {
-        const value = upstream.headers.get(name);
-        if (value) headers.set(name, value);
-      }
-      headers.set(
-        "Cache-Control",
-        upstream.headers.get("cache-control") ?? "public, max-age=300",
-      );
-      headers.set("Access-Control-Allow-Origin", "*");
-      timer.success();
-      return instrumentStreamedResponse(
-        "segment",
-        new Response(upstream.body, {
-          status: upstream.status,
-          headers,
-        }),
-        timer.started,
-      );
+      upstream = await fetchVideo(url, c.req.header("range"), ref);
     } catch (error) {
+      release();
       timer.failure(error);
       return c.json(
         {
@@ -203,6 +181,34 @@ proxyRoutes.get(
         502,
       );
     }
+
+    const headers = new Headers();
+    for (const name of [
+      "content-type",
+      "content-length",
+      "content-range",
+      "accept-ranges",
+      "etag",
+      "last-modified",
+    ]) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    headers.set(
+      "Cache-Control",
+      upstream.headers.get("cache-control") ?? "public, max-age=300",
+    );
+    headers.set("Access-Control-Allow-Origin", "*");
+    timer.success();
+    return instrumentStreamedResponse(
+      "segment",
+      new Response(upstream.body, {
+        status: upstream.status,
+        headers,
+      }),
+      timer.started,
+      release,
+    );
   },
 );
 
@@ -230,32 +236,12 @@ proxyRoutes.get(
   async (c) => {
     const { url, ref } = c.req.valid("query");
     const timer = proxyTimer("video");
+    const release = await streamLimit.acquire();
+    let upstream: Response;
     try {
-      const upstream = await fetchVideo(url, c.req.header("range"), ref);
-      const headers = new Headers();
-      for (const name of [
-        "content-type",
-        "content-length",
-        "content-range",
-        "accept-ranges",
-        "cache-control",
-        "etag",
-        "last-modified",
-      ]) {
-        const value = upstream.headers.get(name);
-        if (value) headers.set(name, value);
-      }
-      headers.set("Access-Control-Allow-Origin", "*");
-      timer.success();
-      return instrumentStreamedResponse(
-        "video",
-        new Response(upstream.body, {
-          status: upstream.status,
-          headers,
-        }),
-        timer.started,
-      );
+      upstream = await fetchVideo(url, c.req.header("range"), ref);
     } catch (error) {
+      release();
       timer.failure(error);
       return c.json(
         {
@@ -267,5 +253,30 @@ proxyRoutes.get(
         502,
       );
     }
+
+    const headers = new Headers();
+    for (const name of [
+      "content-type",
+      "content-length",
+      "content-range",
+      "accept-ranges",
+      "cache-control",
+      "etag",
+      "last-modified",
+    ]) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    headers.set("Access-Control-Allow-Origin", "*");
+    timer.success();
+    return instrumentStreamedResponse(
+      "video",
+      new Response(upstream.body, {
+        status: upstream.status,
+        headers,
+      }),
+      timer.started,
+      release,
+    );
   },
 );

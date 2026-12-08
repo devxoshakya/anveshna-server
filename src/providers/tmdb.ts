@@ -17,10 +17,11 @@ import { cacheGet, cacheSet } from "./cache";
 const BASE = "https://api.themoviedb.org/3";
 const IMAGE_BASE = "https://image.tmdb.org/t/p";
 const REQUEST_TIMEOUT_MS = 8_000;
+const REQUEST_DEADLINE_MS = 6_000;
 const ANIMATION_GENRE_ID = 16;
 /** Rate limits and gateway errors say nothing about the episode itself. */
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
-const MAX_ATTEMPTS = 3;
+const MAX_ATTEMPTS = 2;
 const RETRY_BASE_DELAY_MS = 150;
 const RETRY_MAX_DELAY_MS = 2_000;
 
@@ -82,16 +83,50 @@ async function tmdbGet(
   path: string,
   params: Record<string, unknown>,
 ): Promise<{ data: any }> {
+  const key = requestKey(path, params);
+  const existing = inflight.get(key);
+  if (existing) return existing;
+
+  const promise = tmdbGetOnce(path, params);
+  if (inflight.size < INFLIGHT_LIMIT) inflight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    inflight.delete(key);
+  }
+}
+
+/** Concurrent episode builds share identical TMDB reads instead of refetching. */
+const INFLIGHT_LIMIT = 100;
+const inflight = new Map<string, Promise<{ data: any }>>();
+
+function requestKey(path: string, params: Record<string, unknown>): string {
+  const sorted = Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${String(params[key])}`)
+    .join("&");
+  return sorted ? `${path}?${sorted}` : path;
+}
+
+async function tmdbGetOnce(
+  path: string,
+  params: Record<string, unknown>,
+): Promise<{ data: any }> {
   const operation = providerOperation("tmdb", path);
+  const deadline = Date.now() + REQUEST_DEADLINE_MS;
 
   for (let attempt = 1; ; attempt += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new Error(`TMDB deadline exceeded for ${path}`);
+    }
     try {
       // One observation per attempt, so latency includes retries naturally in
       // the request count but each attempt's duration is still measured.
       return await trackProviderCall("tmdb", operation, () =>
         axios.get(`${BASE}${path}`, {
           params,
-          timeout: REQUEST_TIMEOUT_MS,
+          timeout: Math.min(REQUEST_TIMEOUT_MS, remaining),
         }),
       );
     } catch (error: any) {
@@ -179,7 +214,7 @@ async function searchShow(title: string): Promise<ShowLookup> {
   if (!key || !baseTitle) return { show: null, transient: false };
 
   const cacheKey = `tmdb:show:${baseTitle.toLowerCase()}`;
-  const cached = cacheGet<{ show: TmdbShow | null }>(cacheKey);
+  const cached = await cacheGet<{ show: TmdbShow | null }>(cacheKey);
   if (cached) return { show: cached.show, transient: false };
 
   try {
@@ -208,10 +243,10 @@ async function searchShow(title: string): Promise<ShowLookup> {
     // A successful search that found nothing is stable enough to remember for
     // an hour. A failed search is not cached at all: remembering it for the
     // mapping TTL would blank a title's metadata for a day after one bad call.
-    cacheSet(
+    await cacheSet(
       cacheKey,
       { show: normalized },
-      normalized ? "mapping" : "episodes",
+      normalized ? "mapping" : "transient",
     );
     return { show: normalized, transient: false };
   } catch (error) {
@@ -226,7 +261,7 @@ async function getShowSeasons(
   if (!key) return null;
 
   const cacheKey = `tmdb:seasons:${showId}`;
-  const cached = cacheGet<{ seasons: TmdbSeasonInfo[] }>(cacheKey);
+  const cached = await cacheGet<{ seasons: TmdbSeasonInfo[] }>(cacheKey);
   if (cached) return cached.seasons;
 
   try {
@@ -244,7 +279,7 @@ async function getShowSeasons(
           left.season_number - right.season_number,
       );
 
-    cacheSet(cacheKey, { seasons }, "mapping");
+    await cacheSet(cacheKey, { seasons }, "mapping");
     return seasons;
   } catch {
     // The season list is the step every episode depends on; a failed read must
@@ -472,7 +507,7 @@ async function getSeasonAirYear(
   key: string,
 ): Promise<number | null> {
   const cacheKey = `tmdb:season-year:${showId}:${seasonNumber}`;
-  const cached = cacheGet<{ air_year: number | null }>(cacheKey);
+  const cached = await cacheGet<{ air_year: number | null }>(cacheKey);
   if (cached) return cached.air_year;
 
   try {
@@ -483,7 +518,7 @@ async function getSeasonAirYear(
       Number.parseInt(String(response.data?.air_date ?? ""), 10) ||
       earliestEpisodeYear(response.data?.episodes) ||
       null;
-    cacheSet(cacheKey, { air_year: airYear }, "mapping");
+    await cacheSet(cacheKey, { air_year: airYear }, "mapping");
     return airYear;
   } catch {
     return null;
@@ -519,7 +554,7 @@ async function getSeasonEpisodes(
   key: string,
 ): Promise<TmdbSeasonEpisode[] | null> {
   const cacheKey = `tmdb:season:${showId}:${seasonNumber}`;
-  const cached = cacheGet<{ episodes: TmdbSeasonEpisode[] }>(cacheKey);
+  const cached = await cacheGet<{ episodes: TmdbSeasonEpisode[] }>(cacheKey);
   if (cached) return cached.episodes;
 
   try {
@@ -533,7 +568,7 @@ async function getSeasonEpisodes(
         air_date: episode?.air_date || null,
       }))
       .filter((episode: TmdbSeasonEpisode) => episode.episode_number > 0);
-    cacheSet(cacheKey, { episodes }, "episodes");
+    await cacheSet(cacheKey, { episodes }, "episodes");
     return episodes;
   } catch (error) {
     // A missing season is definitive; a transient failure is not, and must not
@@ -620,7 +655,7 @@ export async function lookupTmdbEpisode(
   const cacheKey =
     `tmdb:episode:${show.id}:${episode}:${seasonYear ?? "n"}` +
     `:${seasonHint ?? "x"}`;
-  const cached = cacheGet<{ data: TmdbEpisodeData | null }>(cacheKey);
+  const cached = await cacheGet<{ data: TmdbEpisodeData | null }>(cacheKey);
   if (cached) return { data: cached.data, transient: false };
 
   const listedSeasons = await getShowSeasons(show.id);
@@ -642,7 +677,7 @@ export async function lookupTmdbEpisode(
     );
     transient ||= lookup.transient;
     if (!lookup.data) continue;
-    cacheSet(cacheKey, { data: lookup.data }, "episodes");
+    await cacheSet(cacheKey, { data: lookup.data }, "episodes");
     return { data: lookup.data, transient: false };
   }
 
@@ -670,7 +705,7 @@ export async function lookupTmdbEpisode(
       );
       transient ||= lookup.transient;
       if (lookup.data) {
-        cacheSet(cacheKey, { data: lookup.data }, "episodes");
+        await cacheSet(cacheKey, { data: lookup.data }, "episodes");
         return { data: lookup.data, transient: false };
       }
     }
@@ -679,7 +714,7 @@ export async function lookupTmdbEpisode(
   // A transient failure says nothing about the episode, so it must not be
   // cached as "no TMDB data" — one bad request would blank the episode for an
   // hour.
-  if (!transient) cacheSet(cacheKey, { data: null }, "episodes");
+  if (!transient) await cacheSet(cacheKey, { data: null }, "transient");
   return { data: null, transient };
 }
 

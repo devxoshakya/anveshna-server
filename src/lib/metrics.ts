@@ -1,5 +1,6 @@
 import type { AxiosInstance } from "axios";
 import { currentLogger } from "./logger";
+import { providerLimit } from "./limiter";
 import {
   Counter,
   Gauge,
@@ -116,22 +117,43 @@ const cacheOperationDuration = new Histogram({
   registers: [registry],
 });
 
-const cacheEntries = new Gauge({
-  name: "anveshna_cache_l1_entries",
-  help: "Entries currently held by the in-process L1 cache.",
-  registers: [registry],
-});
-
-const cacheEvictions = new Counter({
-  name: "anveshna_cache_evictions_total",
-  help: "Cache entries removed by expiry or size pressure.",
-  labelNames: ["layer"],
-  registers: [registry],
-});
-
 const cacheDedupes = new Counter({
   name: "anveshna_cache_inflight_dedupes_total",
   help: "Concurrent cache misses that shared an in-flight loader.",
+  registers: [registry],
+});
+
+const redisErrors = new Counter({
+  name: "anveshna_redis_errors_total",
+  help: "Redis command failures by operation.",
+  labelNames: ["operation"],
+  registers: [registry],
+});
+
+const redisUp = new Gauge({
+  name: "anveshna_redis_up",
+  help: "Whether the last Redis operation succeeded (1) or not (0).",
+  registers: [registry],
+});
+
+const queueDepth = new Gauge({
+  name: "anveshna_upstream_queue_depth",
+  help: "Requests waiting for a bounded upstream slot.",
+  labelNames: ["limiter"],
+  registers: [registry],
+});
+
+const rateLimited = new Counter({
+  name: "anveshna_rate_limited_total",
+  help: "Requests rejected by a client rate limit, by scope.",
+  labelNames: ["scope"],
+  registers: [registry],
+});
+
+const overloads = new Counter({
+  name: "anveshna_overload_total",
+  help: "Work rejected because a bounded queue was full or waited too long.",
+  labelNames: ["component"],
   registers: [registry],
 });
 
@@ -353,29 +375,34 @@ export function observeProviderCall(
   );
 }
 
-/** Wrap one logical provider call with counts, latency, in-flight and timeouts. */
+/**
+ * Wrap one logical provider call with the global upstream budget, counts,
+ * latency, in-flight and timeouts.
+ */
 export async function trackProviderCall<T>(
   provider: ProviderName,
   operation: string,
   fn: () => Promise<T>,
 ): Promise<T> {
-  const started = performance.now();
-  providerInFlight.inc({ provider });
-  try {
-    const result = await fn();
-    observeProviderCall(provider, operation, "success", secondsSince(started));
-    return result;
-  } catch (error) {
-    observeProviderCall(
-      provider,
-      operation,
-      classifyProviderError(error),
-      secondsSince(started),
-    );
-    throw error;
-  } finally {
-    providerInFlight.dec({ provider });
-  }
+  return providerLimit.run(async () => {
+    const started = performance.now();
+    providerInFlight.inc({ provider });
+    try {
+      const result = await fn();
+      observeProviderCall(provider, operation, "success", secondsSince(started));
+      return result;
+    } catch (error) {
+      observeProviderCall(
+        provider,
+        operation,
+        classifyProviderError(error),
+        secondsSince(started),
+      );
+      throw error;
+    } finally {
+      providerInFlight.dec({ provider });
+    }
+  });
 }
 
 export function recordProviderRetry(
@@ -398,6 +425,7 @@ type Tracking = {
   started: number;
   provider: ProviderName;
   operation: string;
+  release: () => void;
 };
 
 const TRACKING_KEY = "__anveshnaTracking";
@@ -411,12 +439,17 @@ export function instrumentAxiosClient(
   client: AxiosInstance,
   provider: ProviderName,
 ): void {
-  client.interceptors.request.use((config) => {
+  client.interceptors.request.use(async (config) => {
     const url = `${config.baseURL ?? ""}${config.url ?? ""}`;
+    // AniList already runs inside trackProviderCall; acquiring twice here could
+    // nest the same limiter. Other axios clients carry no outer slot.
+    const release =
+      provider === "anilist" ? () => undefined : await providerLimit.acquire();
     (config as unknown as Record<string, unknown>)[TRACKING_KEY] = {
       started: performance.now(),
       provider,
       operation: providerOperation(provider, url),
+      release,
     } satisfies Tracking;
     providerInFlight.inc({ provider });
     return config;
@@ -445,6 +478,7 @@ function finishAxiosTracking(
   if (!tracking) return;
   delete record[TRACKING_KEY];
 
+  tracking.release();
   providerInFlight.dec({ provider: tracking.provider });
   observeProviderCall(
     tracking.provider,
@@ -495,7 +529,7 @@ export async function measureStreamResolution<T extends ResolutionSummary>(
 }
 
 export function recordCacheRequest(
-  layer: "l1" | "l2" | "provider_memory",
+  layer: "redis",
   result: "hit" | "miss" | "error",
 ): void {
   cacheRequests.inc({ layer, result });
@@ -503,7 +537,7 @@ export function recordCacheRequest(
 }
 
 export function recordCacheWrite(
-  layer: "l2" | "provider_memory",
+  layer: "redis",
   result: "success" | "error",
 ): void {
   cacheWrites.inc({ layer, result });
@@ -511,28 +545,36 @@ export function recordCacheWrite(
 }
 
 export function observeCacheOperation(
-  layer: "l1" | "l2" | "provider_memory",
+  layer: "redis",
   operation: "read" | "write",
   durationSeconds: number,
 ): void {
   cacheOperationDuration.observe({ layer, operation }, durationSeconds);
 }
 
-export function setCacheEntries(count: number): void {
-  cacheEntries.set(count);
-}
-
-export function recordCacheEviction(
-  layer: "l1" | "provider_memory",
-  count = 1,
-): void {
-  if (count <= 0) return;
-  cacheEvictions.inc({ layer }, count);
-  currentLogger().debug({ cacheLayer: layer, count }, "cache_eviction");
-}
-
 export function recordCacheInflightDedupe(): void {
   cacheDedupes.inc();
+}
+
+export function recordRedisError(operation: "connect" | "get" | "set"): void {
+  redisErrors.inc({ operation });
+  redisUp.set(0);
+}
+
+export function recordRedisSuccess(): void {
+  redisUp.set(1);
+}
+
+export function setQueueDepth(limiter: string, depth: number): void {
+  queueDepth.set({ limiter }, depth);
+}
+
+export function recordRateLimit(scope: string): void {
+  rateLimited.inc({ scope });
+}
+
+export function recordOverload(component: string): void {
+  overloads.inc({ component });
 }
 
 export function recordHttpError(
@@ -614,9 +656,13 @@ export function instrumentStreamedResponse(
   route: ProxyRoute,
   response: Response,
   startedAt: number,
+  onFinish?: () => void,
 ): Response {
   const body = response.body;
-  if (!body) return response;
+  if (!body) {
+    onFinish?.();
+    return response;
+  }
 
   const reader = body.getReader();
   let bytes = 0;
@@ -631,6 +677,7 @@ export function instrumentStreamedResponse(
     recordProxyBytes(route, bytes);
     proxyStreamDuration.observe({ route, result }, secondsSince(startedAt));
     if (result === "cancelled") proxyCancellations.inc({ route });
+    onFinish?.();
   };
 
   const stream = new ReadableStream<Uint8Array>({

@@ -130,7 +130,9 @@ describe("axios instrumentation", () => {
       },
       async get(url: string) {
         let config: any = { baseURL: "https://myanimelist.net", url };
-        for (const handler of requestHandlers) config = handler(config) ?? config;
+        for (const handler of requestHandlers) {
+          config = (await handler(config)) ?? config;
+        }
 
         if (status !== 200) {
           const error = Object.assign(new Error("rate limited"), {

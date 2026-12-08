@@ -49,13 +49,18 @@ export async function searchAnime(
     ?.split(",")
     .map((genre) => genre.trim())
     .filter(Boolean);
+  const uniqueGenres = genres ? [...new Set(genres)] : [];
+
+  // Normalize only the cache key: "Action,Fantasy" and " fantasy,action " must
+  // not create two entries. The upstream query keeps the caller's values.
+  const normalizedQuery = query.q?.trim().toLowerCase().slice(0, 200) ?? "";
 
   return responseCache.getOrSet(
     cacheKey("search", {
-      q: query.q ?? "",
+      q: normalizedQuery,
       page: query.page,
       perPage: query.perPage,
-      genres: genres?.join(",") ?? "",
+      genres: [...uniqueGenres].sort().join(","),
       season: query.season ?? "",
       year: query.year ?? "",
       format: query.format ?? "",
@@ -68,7 +73,7 @@ export async function searchAnime(
         page: query.page,
         perPage: query.perPage,
         search: query.q,
-        genres: genres?.length ? genres : null,
+        genres: uniqueGenres.length ? uniqueGenres : null,
         season: query.season,
         year: query.year,
         format: query.format,

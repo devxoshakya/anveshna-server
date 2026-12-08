@@ -74,9 +74,18 @@ bun run typecheck
 bun run start      # runs src/server.ts directly
 ```
 
-Copy `.env.example` to `.env` and set `CF_API_TOKEN` to enable Cloudflare KV.
-Bun loads `.env` for local runs; Docker Compose passes the same file to the
-container.
+Copy `.env.example` to `.env` and set `REDIS_URL` to the private Redis on the
+Ampere VM. Bun loads `.env` for local runs; Docker Compose passes the same file
+to the container.
+
+For local development, start the throwaway Redis (no persistence, loopback
+only) and point the app at it:
+
+```sh
+docker compose -f docker-compose.redis.yml up -d
+REDIS_URL=redis://127.0.0.1:6379 bun run dev
+docker compose -f docker-compose.redis.yml down
+```
 
 ## Docker
 
@@ -131,18 +140,31 @@ Environment variables:
 | `PORT` | `3000` | HTTP port inside the container |
 | `HOST` | `0.0.0.0` | Bind address |
 | `PUBLIC_BASE_URL` | request origin | Public URL used when building HLS/subtitle/video proxy URLs |
-| `CF_ACCOUNT_ID` | — | Cloudflare account ID for KV |
-| `CF_KV_NAMESPACE_ID` | — | KV namespace ID |
-| `CF_API_TOKEN` | empty | Cloudflare API token with KV read/write permissions |
-| `CF_API_URL` | Cloudflare API v4 | Optional Cloudflare API base URL |
-| `CACHE_TTL_HOME` | `300` | Home response cache TTL (seconds) |
-| `CACHE_TTL_TRENDING` | `600` | Trending response cache TTL (seconds) |
-| `CACHE_TTL_SEARCH` | `60` | Search response cache TTL (seconds) |
-| `CACHE_TTL_DETAIL` | `21600` | Detail response cache TTL (seconds) |
-| `CACHE_TTL_MAPPING` | `86400` | Provider mapping cache (seconds) |
-| `CACHE_TTL_EPISODES` | `3600` | Episode list cache (seconds) |
+| `REDIS_URL` | — | Private Redis URL; without it responses are not cached (local tests/dev) |
+| `REDIS_COMMAND_TIMEOUT_MS` | `1000` | Per-command deadline (connection timeout is separate) |
+| `REDIS_CONNECT_TIMEOUT_MS` | `1000` | Initial connect deadline |
+| `REDIS_MAX_RETRIES` | `5` | Reconnect attempts before giving up |
+| `CACHE_MAX_PAYLOAD_BYTES` | `1048576` | Skip Redis writes larger than this |
+| `CACHE_TTL_HOME` | `1800` | Home response cache TTL (seconds) |
+| `CACHE_TTL_TRENDING` | `1800` | Trending response cache TTL (seconds) |
+| `CACHE_TTL_SEARCH` | `600` | Search response cache TTL (seconds) |
+| `CACHE_TTL_DETAIL` | `86400` | Detail response cache TTL (seconds) |
+| `CACHE_TTL_MAPPING` | `604800` | Provider mapping / TMDB show cache (seconds) |
+| `CACHE_TTL_EPISODES` | `3600` | Ongoing episode list cache (seconds) |
+| `CACHE_TTL_EPISODES_COMPLETED` | `86400` | Completed episode list cache (seconds) |
 | `CACHE_TTL_STREAM` | `300` | Resolved stream cache (seconds) |
-| `CACHE_TTL_L1` | `120` | In-process cache TTL (seconds) before KV is consulted |
+| `CACHE_TTL_TRANSIENT` | `90` | Negative/transient cache (seconds) |
+| `UPSTREAM_CONCURRENCY` | `6` | Global provider/upstream slots |
+| `UPSTREAM_QUEUE_MAX` | `100` | Max waiting provider calls before 503 |
+| `UPSTREAM_QUEUE_WAIT_MS` | `5000` | Max wait for a provider slot |
+| `STREAM_CONCURRENCY` | `16` | Concurrent media proxy streams |
+| `RATE_LIMIT_BROWSE_PER_MIN` | `300` | Per-client home/trending/search limit |
+| `RATE_LIMIT_ANIME_PER_MIN` | `120` | Per-client anime/episode/stream limit |
+| `RATE_LIMIT_PROXY_PER_MIN` | `1200` | Per-client media proxy limit |
+| `TRUST_PROXY` | unset | `1` trusts `X-Forwarded-For` from a configured proxy |
+| `TRUSTED_PROXY_IPS` | empty | Peer IPs (or `172.18.*` prefixes) allowed to set client IP |
+| `PROXY_DNS_GUARD` | on in prod | Resolve proxy targets and reject private answers |
+| `API_MEMORY_LIMIT` | `384m` | Compose memory limit for the API container |
 | `MAL_SCRAPE_DELAY_MS` | `700` | Delay between MAL requests |
 | `TMDB_API_KEY` | empty | Optional TMDB v3 key for episode descriptions and high-resolution thumbnails |
 | `LOG_LEVEL` | `info` | Pino level; use `debug` only for temporary provider tracing |
