@@ -1,40 +1,46 @@
-import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
-import { mapAnime, toPagination } from "../mappers/anime";
-import type { HomeQuery } from "../schemas/params";
-import { fetchHomeFeed } from "../services/anilist";
-import { currentSeason } from "../utils/season";
+import { CACHE_TTL, responseCache } from "../lib/cache";
+import { recordCacheRefresh } from "../lib/metrics";
+import { mapTopAiringAnime, mapUpcomingAnime } from "../mappers/anime";
+import { fetchTopAiring, fetchUpcoming } from "../services/anilist";
+import { currentSeason, nextSeason } from "../utils/season";
 
 type Deps = {
-  fetchHomeFeed: typeof fetchHomeFeed;
+  fetchTopAiring: typeof fetchTopAiring;
+  fetchUpcoming: typeof fetchUpcoming;
 };
 
+/**
+ * The two home shelves have very different lifetimes, so they are cached (and
+ * refreshed) independently: only the expired shelf triggers an AniList call.
+ */
 export async function getHome(
-  { page, perPage }: HomeQuery,
-  deps: Deps = { fetchHomeFeed },
+  deps: Deps = { fetchTopAiring, fetchUpcoming },
 ) {
-  const now = currentSeason();
+  const upcomingSeason = nextSeason(currentSeason());
 
-  return responseCache.getOrSet(
-    cacheKey("home", {
-      page,
-      perPage,
-      season: now.season,
-      year: now.year,
-    }),
-    CACHE_TTL.home,
-    async () => {
-      const feed = await deps.fetchHomeFeed(page, perPage);
+  const [topAiring, upcoming] = await Promise.all([
+    responseCache.getOrSet(
+      "home:top-airing:6",
+      CACHE_TTL.topAiring,
+      async () => {
+        recordCacheRefresh("home_top_airing");
+        const page = await deps.fetchTopAiring();
+        return (page.media ?? []).map(mapTopAiringAnime);
+      },
+    ),
+    responseCache.getOrSet(
+      `home:upcoming:6:${upcomingSeason.season}:${upcomingSeason.year}`,
+      CACHE_TTL.upcoming,
+      async () => {
+        recordCacheRefresh("home_upcoming");
+        const page = await deps.fetchUpcoming(
+          upcomingSeason.season,
+          upcomingSeason.year,
+        );
+        return (page.media ?? []).map(mapUpcomingAnime);
+      },
+    ),
+  ]);
 
-      return {
-        data: {
-          trending: (feed.trending.media ?? []).map(mapAnime),
-          popular: (feed.popular.media ?? []).map(mapAnime),
-          topRated: (feed.topRated.media ?? []).map(mapAnime),
-          topAiring: (feed.topAiring.media ?? []).map(mapAnime),
-          upcoming: (feed.upcoming.media ?? []).map(mapAnime),
-        },
-        pagination: toPagination(feed.trending.pageInfo),
-      };
-    },
-  );
+  return { data: { topAiring, upcoming } };
 }

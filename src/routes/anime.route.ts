@@ -26,7 +26,7 @@ animeRoutes.get(
     tags: ["Anime"],
     summary: "Get full anime detail",
     description:
-      "One response for the detail page: AniList media data, tags, studios, relations, characters and Japanese voice actors, recommendations, external links, trailer, streaming episodes, rankings, next airing episode, plus the MAL score and artwork gallery.",
+      "One 24-field response for the detail page: core metadata, studios, trailer, site URL, PREQUEL/SEQUEL relations and 12 recommendations. Descriptions are plain text.",
     responses: {
       200: {
         description: "Full anime detail",

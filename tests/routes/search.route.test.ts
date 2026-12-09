@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import app from "../../src/index";
-import { homeFeed } from "../fixtures";
+import { mediaPage } from "../fixtures";
 
 const originalFetch = globalThis.fetch;
 
@@ -13,7 +13,7 @@ function stubPage() {
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     variables = (JSON.parse(String(init?.body)) as { variables: Record<string, unknown> })
       .variables;
-    return new Response(JSON.stringify({ data: { Page: homeFeed.popular } }), {
+    return new Response(JSON.stringify({ data: { Page: mediaPage } }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });

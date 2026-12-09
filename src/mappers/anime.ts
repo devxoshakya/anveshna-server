@@ -1,5 +1,20 @@
-import type { Anime, Pagination } from "../schemas/anime";
-import type { AniListMedia, AniListPageInfo } from "../services/anilist";
+import type {
+  Anime,
+  CompactAnime,
+  ExpandedAnime,
+  Pagination,
+  TopAiringAnime,
+  UpcomingAnime,
+} from "../schemas/anime";
+import type {
+  AniListCompactMedia,
+  AniListExpandedMedia,
+  AniListMedia,
+  AniListPageInfo,
+  AniListTitle,
+  AniListTopAiringMedia,
+  AniListUpcomingMedia,
+} from "../services/anilist";
 
 export function partialDate(date: AniListMedia["startDate"]): string | null {
   if (!date?.year) return null;
@@ -16,7 +31,7 @@ export function partialDate(date: AniListMedia["startDate"]): string | null {
  * AniList descriptions are upstream HTML. The API returns plain text so a
  * frontend cannot inject third-party markup by rendering the field.
  */
-function plainDescription(html: string | null): string | null {
+export function plainDescription(html: string | null): string | null {
   if (!html) return null;
 
   const text = html
@@ -30,22 +45,101 @@ function plainDescription(html: string | null): string | null {
   return text.length > 0 ? text : null;
 }
 
+export function titleOf(
+  media: { title: AniListTitle | AniListMedia["title"] },
+): CompactAnime["title"] {
+  const title = media.title;
+  return {
+    english: title?.english ?? null,
+    romaji: title?.romaji ?? null,
+    userPreferred:
+      title?.userPreferred ?? title?.english ?? title?.romaji ?? null,
+  };
+}
+
+function scoreOf(media: { averageScore: number | null; meanScore?: number | null }) {
+  return media.averageScore ?? media.meanScore ?? null;
+}
+
+export function airedEpisode(media: {
+  status: string | null;
+  episodes: number | null;
+  nextAiringEpisode: { episode: number } | null;
+}): number | null {
+  const lastAired = media.nextAiringEpisode
+    ? media.nextAiringEpisode.episode - 1
+    : null;
+
+  if (lastAired && lastAired > 0) return lastAired;
+  return media.status === "FINISHED" ? media.episodes : null;
+}
+
+function yearOf(media: AniListCompactMedia): number | null {
+  return media.seasonYear ?? media.startDate?.year ?? null;
+}
+
+export function mapCompactAnime(media: AniListCompactMedia): CompactAnime {
+  return {
+    id: media.id,
+    title: titleOf(media),
+    image: media.coverImage?.large ?? null,
+    color: media.coverImage?.color ?? null,
+    format: media.format ?? null,
+    status: media.status ?? null,
+    year: yearOf(media),
+    totalEpisodes: media.episodes ?? null,
+    rating: media.averageScore ?? null,
+  };
+}
+
+export function mapExpandedAnime(media: AniListExpandedMedia): ExpandedAnime {
+  const compact = mapCompactAnime(media);
+  const image = compact.image;
+
+  return {
+    ...compact,
+    cover: media.bannerImage ?? image,
+    currentEpisode: airedEpisode(media),
+    description: plainDescription(media.description),
+    genres: media.genres ?? [],
+    duration: media.duration ?? null,
+    season: media.season ?? null,
+  };
+}
+
+export function mapTopAiringAnime(
+  media: AniListTopAiringMedia,
+): TopAiringAnime {
+  const compact = mapCompactAnime(media);
+
+  return {
+    ...compact,
+    cover: media.bannerImage ?? compact.image,
+    currentEpisode: airedEpisode(media),
+    description: plainDescription(media.description),
+    genres: media.genres ?? [],
+    duration: media.duration ?? null,
+  };
+}
+
+export function mapUpcomingAnime(
+  media: AniListUpcomingMedia,
+): UpcomingAnime {
+  const compact = mapCompactAnime(media);
+
+  return {
+    ...compact,
+    season: media.season ?? null,
+    startDate: media.startDate ?? { year: null, month: null, day: null },
+  };
+}
+
 export function mapAnime(media: AniListMedia): Anime {
   const title = media.title;
   const image = media.coverImage?.large ?? media.coverImage?.extraLarge ?? null;
   const cover =
     media.bannerImage ?? media.coverImage?.extraLarge ?? image;
-  const score = media.averageScore ?? media.meanScore ?? null;
-
-  const lastAiredEpisode = media.nextAiringEpisode
-    ? media.nextAiringEpisode.episode - 1
-    : null;
-  const currentEpisode =
-    lastAiredEpisode && lastAiredEpisode > 0
-      ? lastAiredEpisode
-      : media.status === "FINISHED"
-        ? media.episodes
-        : null;
+  const score = scoreOf(media);
 
   return {
     id: media.id,
@@ -69,7 +163,7 @@ export function mapAnime(media: AniListMedia): Anime {
     releaseDate: partialDate(media.startDate),
     year: media.seasonYear ?? media.startDate?.year ?? null,
     season: media.season ?? null,
-    currentEpisode,
+    currentEpisode: airedEpisode(media),
     totalEpisodes: media.episodes ?? null,
     episodes: media.episodes ?? null,
     rating: score,

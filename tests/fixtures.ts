@@ -1,9 +1,14 @@
 import type {
+  AniListCompactMedia,
+  AniListCompactPage,
+  AniListDetailMedia,
+  AniListExpandedMedia,
+  AniListExpandedPage,
   AniListMedia,
   AniListMediaBasic,
-  AniListMediaDetail,
   AniListPage,
-  HomeFeed,
+  AniListTopAiringMedia,
+  AniListUpcomingMedia,
 } from "../src/services/anilist";
 import type { SiteIds } from "../src/providers/mapper";
 import type {
@@ -67,36 +72,12 @@ export const basicMedia: AniListMediaBasic = {
   ],
 };
 
-export const detailMedia: AniListMediaDetail = {
+export const detailMedia: AniListDetailMedia = {
   ...media,
-  synonyms: ["Frieren at the Funeral"],
   endDate: { year: 2024, month: 3, day: 22 },
-  source: "MANGA",
   countryOfOrigin: "JP",
-  favourites: 100000,
-  tags: [
-    {
-      id: 1,
-      name: "Magic",
-      description: "Magic is central.",
-      category: "Theme-Arts",
-      rank: 95,
-      isGeneralSpoiler: false,
-      isMediaSpoiler: false,
-      isAdult: false,
-    },
-  ],
   studios: {
-    edges: [
-      {
-        isMain: true,
-        node: {
-          id: 11,
-          name: "MADHOUSE",
-          siteUrl: "https://anilist.co/studio/11",
-        },
-      },
-    ],
+    edges: [{ node: { name: "MADHOUSE" } }],
   },
   relations: {
     edges: [
@@ -104,59 +85,36 @@ export const detailMedia: AniListMediaDetail = {
         relationType: "SEQUEL",
         node: {
           id: 180000,
-          idMal: 60000,
           title: {
             romaji: "Frieren Season 2",
             english: "Frieren Season 2",
-            native: null,
             userPreferred: "Frieren Season 2",
           },
           coverImage: {
             extraLarge: "https://img/s2-xl.jpg",
             large: "https://img/s2.jpg",
-            color: "#111111",
           },
           bannerImage: null,
-          type: "ANIME",
           format: "TV",
-          status: "RELEASING",
-          episodes: 12,
-          season: "WINTER",
           seasonYear: 2026,
           startDate: { year: 2026, month: 1, day: 5 },
-          averageScore: 88,
-          popularity: 10,
         },
       },
-    ],
-  },
-  characters: {
-    pageInfo: { hasNextPage: true },
-    edges: [
       {
-        role: "MAIN",
+        relationType: "SIDE_STORY",
         node: {
-          id: 1,
-          name: {
-            full: "Frieren",
-            native: "フリーレン",
-            alternative: ["Frieren the Slayer"],
+          id: 180001,
+          title: {
+            romaji: "Frieren Special",
+            english: null,
+            userPreferred: "Frieren Special",
           },
-          image: {
-            large: "https://img/frieren.jpg",
-            medium: "https://img/frieren-m.jpg",
-          },
-          description: "An elf mage.",
-          siteUrl: "https://anilist.co/character/1",
+          coverImage: null,
+          bannerImage: null,
+          format: "SPECIAL",
+          seasonYear: 2024,
+          startDate: null,
         },
-        voiceActors: [
-          {
-            id: 2,
-            name: { full: "Atsumi Tanezaki", native: "種﨑敦美" },
-            image: { large: "https://img/va.jpg" },
-            languageV2: "Japanese",
-          },
-        ],
       },
     ],
   },
@@ -166,70 +124,93 @@ export const detailMedia: AniListMediaDetail = {
         rating: 100,
         mediaRecommendation: {
           id: 200000,
-          idMal: 70000,
           title: {
             romaji: "Violet Evergarden",
             english: "Violet Evergarden",
-            native: null,
             userPreferred: "Violet Evergarden",
           },
           coverImage: {
-            extraLarge: "https://img/ve-xl.jpg",
             large: "https://img/ve.jpg",
             color: "#222222",
           },
-          bannerImage: null,
-          type: "ANIME",
           format: "TV",
           status: "FINISHED",
-          episodes: 13,
-          season: "WINTER",
           seasonYear: 2018,
           startDate: { year: 2018, month: 1, day: 11 },
+          episodes: 13,
           averageScore: 86,
-          popularity: 20,
         },
       },
     ],
   },
-  externalLinks: [
-    {
-      id: 3,
-      url: "https://frieren-anime.jp",
-      site: "Official Site",
-      type: "INFO",
-    },
-  ],
-  streamingEpisodes: basicMedia.streamingEpisodes,
-  rankings: [
-    {
-      rank: 1,
-      type: "RATED",
-      allTime: true,
-      season: null,
-      year: null,
-      context: "highest rated",
-    },
-  ],
+  trailer: { id: "abc" },
 };
 
-const page = (currentPage = 1): AniListPage => ({
-  media: [media],
-  pageInfo: {
-    currentPage,
-    hasNextPage: true,
-    lastPage: 5,
-    perPage: 20,
-    total: 100,
-  },
-});
+const pageInfo = {
+  currentPage: 1,
+  hasNextPage: true,
+  lastPage: 5,
+  perPage: 20,
+  total: 100,
+};
 
-export const homeFeed: HomeFeed = {
-  trending: page(1),
-  popular: page(1),
-  topRated: page(1),
-  topAiring: page(1),
-  upcoming: page(1),
+export const mediaPage: AniListPage = {
+  media: [media],
+  pageInfo,
+};
+
+export const compactMedia: AniListCompactMedia = {
+  id: media.id,
+  title: {
+    english: media.title?.english ?? null,
+    romaji: media.title?.romaji ?? null,
+    userPreferred: media.title?.userPreferred ?? null,
+  },
+  coverImage: {
+    large: "https://img/large.jpg",
+    color: "#e4a15d",
+  },
+  format: "TV",
+  status: "FINISHED",
+  seasonYear: 2023,
+  startDate: { year: 2023, month: 9, day: 29 },
+  episodes: 28,
+  averageScore: 91,
+};
+
+export const expandedMedia: AniListExpandedMedia = {
+  ...compactMedia,
+  bannerImage: "https://img/banner.jpg",
+  description: "A story.<br><br>(Source: Crunchyroll)",
+  genres: ["Adventure", "Drama", "Fantasy"],
+  duration: 24,
+  season: "FALL",
+  nextAiringEpisode: null,
+};
+
+export const topAiringMedia: AniListTopAiringMedia = {
+  ...expandedMedia,
+  status: "RELEASING",
+  nextAiringEpisode: { episode: 11 },
+};
+
+export const upcomingMedia: AniListUpcomingMedia = {
+  ...compactMedia,
+  id: 67890,
+  status: "NOT_YET_RELEASED",
+  season: "WINTER",
+  seasonYear: 2027,
+  startDate: { year: 2027, month: 1, day: null },
+};
+
+export const compactPage: AniListCompactPage = {
+  media: [compactMedia],
+  pageInfo,
+};
+
+export const expandedPage: AniListExpandedPage = {
+  media: [expandedMedia],
+  pageInfo,
 };
 
 export const siteIds: SiteIds = {

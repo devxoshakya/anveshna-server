@@ -9,7 +9,7 @@ import type { EpisodeListResponse } from "../../src/schemas/episodes";
 import type { StreamResponse } from "../../src/schemas/streams";
 import { basicMedia, detailMedia } from "../fixtures";
 
-const detail = mapMediaDetail(detailMedia, null);
+const detail = mapMediaDetail(detailMedia);
 
 const episodes: EpisodeListResponse["data"] = {
   provider: "all",
@@ -47,7 +47,7 @@ describe("anime controller", () => {
 
     expect(received!).toBe(154587);
     expect(body.data.id).toBe(154587);
-    expect(body.data.mal).toBeNull();
+    expect(body.data.relations).toHaveLength(1);
   });
 
   test("forwards the episode provider and probe options", async () => {

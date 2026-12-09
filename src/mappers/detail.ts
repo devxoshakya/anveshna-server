@@ -1,24 +1,42 @@
 import type {
-  AniListCharacter,
+  AniListDetailMedia,
   AniListMedia,
-  AniListMediaDetail,
+  AniListRecommendationMedia,
+  AniListRelationMedia,
   AniListSummaryMedia,
-  AniListVoiceActor,
 } from "../services/anilist";
-import type { MalEnrichment } from "../providers/mal";
-import type { AnimeDetail, AnimeSummary } from "../schemas/detail";
-import { mapAnime, partialDate } from "./anime";
+import type {
+  AnimeDetail,
+  AnimeSummary,
+  RelationMedia,
+} from "../schemas/detail";
+import {
+  airedEpisode,
+  mapCompactAnime,
+  partialDate,
+  plainDescription,
+  titleOf,
+} from "./anime";
 
-function titleOf(media: AniListSummaryMedia | AniListMedia): AnimeSummary["title"] {
+const RELATION_TYPES = new Set(["PREQUEL", "SEQUEL"]);
+
+function yearOf(media: {
+  seasonYear: number | null;
+  startDate: { year: number | null } | null;
+}) {
+  return media.seasonYear ?? media.startDate?.year ?? null;
+}
+
+function mapRelationMedia(media: AniListRelationMedia): RelationMedia {
+  const image = media.coverImage?.large ?? null;
+
   return {
-    romaji: media.title?.romaji ?? null,
-    english: media.title?.english ?? null,
-    native: media.title?.native ?? null,
-    userPreferred:
-      media.title?.userPreferred ??
-      media.title?.english ??
-      media.title?.romaji ??
-      null,
+    id: media.id,
+    title: titleOf(media),
+    image,
+    cover: media.bannerImage ?? media.coverImage?.extraLarge ?? image,
+    format: media.format ?? null,
+    year: yearOf(media),
   };
 }
 
@@ -33,7 +51,16 @@ export function mapAnimeSummary(
     id: media.id,
     alId: media.id,
     malId: media.idMal ?? null,
-    title: titleOf(media),
+    title: {
+      romaji: media.title?.romaji ?? null,
+      english: media.title?.english ?? null,
+      native: media.title?.native ?? null,
+      userPreferred:
+        media.title?.userPreferred ??
+        media.title?.english ??
+        media.title?.romaji ??
+        null,
+    },
     image,
     cover,
     coverImage: image,
@@ -52,116 +79,49 @@ export function mapAnimeSummary(
   };
 }
 
-function mapCharacter(character: AniListCharacter) {
-  return {
-    id: character.id,
-    name: {
-      full: character.name?.full ?? null,
-      native: character.name?.native ?? null,
-      alternative: character.name?.alternative ?? [],
-    },
-    image: character.image?.large ?? character.image?.medium ?? null,
-    description: character.description ?? null,
-    siteUrl: character.siteUrl ?? null,
-  };
-}
-
-function mapVoiceActor(actor: AniListVoiceActor) {
-  return {
-    id: actor.id,
-    name: actor.name?.full ?? null,
-    nativeName: actor.name?.native ?? null,
-    image: actor.image?.large ?? null,
-    language: actor.languageV2 ?? null,
-  };
-}
-
-export function mapMediaDetail(
-  media: AniListMediaDetail,
-  mal: MalEnrichment | null,
-): AnimeDetail {
-  const base = mapAnime(media);
+export function mapMediaDetail(media: AniListDetailMedia): AnimeDetail {
+  const image = media.coverImage?.large ?? media.coverImage?.extraLarge ?? null;
 
   return {
-    ...base,
-    bannerImage: media.bannerImage ?? null,
-    endDate: partialDate(media.endDate),
-    source: media.source ?? null,
+    id: media.id,
+    malId: media.idMal ?? null,
+    title: titleOf(media),
+    image,
+    cover: media.bannerImage ?? media.coverImage?.extraLarge ?? image,
+    description: plainDescription(media.description),
+    genres: media.genres ?? [],
+    format: media.format ?? null,
+    status: media.status ?? null,
+    rating: media.averageScore ?? media.meanScore ?? null,
+    totalEpisodes: media.episodes ?? null,
+    currentEpisode: airedEpisode(media),
+    duration: media.duration ?? null,
+    season: media.season ?? null,
+    year: media.seasonYear ?? media.startDate?.year ?? null,
+    startDate: media.startDate ?? null,
+    endDate: media.endDate ?? null,
     countryOfOrigin: media.countryOfOrigin ?? null,
-    favourites: media.favourites ?? null,
-    synonyms: media.synonyms ?? [],
-    tags: (media.tags ?? []).map((tag) => ({
-      id: tag.id,
-      name: tag.name,
-      description: tag.description ?? null,
-      category: tag.category ?? null,
-      rank: tag.rank ?? null,
-      isGeneralSpoiler: tag.isGeneralSpoiler ?? false,
-      isMediaSpoiler: tag.isMediaSpoiler ?? false,
-      isAdult: tag.isAdult ?? false,
-    })),
+    isAdult: media.isAdult ?? false,
     studios: (media.studios?.edges ?? []).map((edge) => ({
-      id: edge.node.id,
       name: edge.node.name,
-      siteUrl: edge.node.siteUrl ?? null,
-      isMain: edge.isMain,
     })),
+    trailer: media.trailer ? { id: media.trailer.id ?? null } : null,
+    siteUrl: media.siteUrl ?? null,
     relations: (media.relations?.edges ?? [])
-      .filter((edge) => edge.node)
+      .filter(
+        (edge) => edge.node && RELATION_TYPES.has(edge.relationType),
+      )
       .map((edge) => ({
-        relationType: edge.relationType,
-        media: mapAnimeSummary(edge.node),
+        relationType: edge.relationType as "PREQUEL" | "SEQUEL",
+        media: mapRelationMedia(edge.node),
       })),
-    characters: {
-      hasNextPage: media.characters?.pageInfo?.hasNextPage ?? false,
-      items: (media.characters?.edges ?? []).map((edge) => ({
-        ...mapCharacter(edge.node),
-        role: edge.role,
-        voiceActors: (edge.voiceActors ?? []).map(mapVoiceActor),
-      })),
-    },
     recommendations: (media.recommendations?.nodes ?? [])
       .filter((node) => node.mediaRecommendation)
       .map((node) => ({
         rating: node.rating,
-        media: mapAnimeSummary(node.mediaRecommendation as AniListSummaryMedia),
+        media: mapCompactAnime(
+          node.mediaRecommendation as AniListRecommendationMedia,
+        ),
       })),
-    externalLinks: (media.externalLinks ?? []).map((link) => ({
-      id: link.id,
-      url: link.url,
-      site: link.site,
-      type: link.type ?? null,
-    })),
-    streamingEpisodes: (media.streamingEpisodes ?? [])
-      .filter((episode) => episode.url)
-      .map((episode) => ({
-        title: episode.title,
-        thumbnail: episode.thumbnail ?? null,
-        url: episode.url,
-        site: episode.site,
-      })),
-    rankings: (media.rankings ?? []).map((ranking) => ({
-      rank: ranking.rank,
-      type: ranking.type,
-      allTime: ranking.allTime ?? null,
-      season: ranking.season ?? null,
-      year: ranking.year ?? null,
-      context: ranking.context,
-    })),
-    nextAiringEpisode: media.nextAiringEpisode
-      ? {
-          episode: media.nextAiringEpisode.episode,
-          airingAt: media.nextAiringEpisode.airingAt,
-          timeUntilAiring: media.nextAiringEpisode.timeUntilAiring,
-        }
-      : null,
-    mal: mal
-      ? {
-          malId: mal.malId,
-          score: mal.score,
-          scoredBy: mal.scoredBy,
-          pictures: mal.pictures,
-        }
-      : null,
   };
 }

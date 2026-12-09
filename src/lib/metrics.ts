@@ -123,6 +123,13 @@ const cacheDedupes = new Counter({
   registers: [registry],
 });
 
+const cacheRefreshes = new Counter({
+  name: "anveshna_cache_refresh_total",
+  help: "Cache loaders that refreshed a dataset after a miss.",
+  labelNames: ["dataset"],
+  registers: [registry],
+});
+
 const redisErrors = new Counter({
   name: "anveshna_redis_errors_total",
   help: "Redis command failures by operation.",
@@ -554,6 +561,19 @@ export function observeCacheOperation(
 
 export function recordCacheInflightDedupe(): void {
   cacheDedupes.inc();
+}
+
+export type CacheDataset =
+  | "home_top_airing"
+  | "home_upcoming"
+  | "trending_compact"
+  | "trending_expanded"
+  | "popular"
+  | "top_rated"
+  | "anime_detail";
+
+export function recordCacheRefresh(dataset: CacheDataset): void {
+  cacheRefreshes.inc({ dataset });
 }
 
 export function recordRedisError(operation: "connect" | "get" | "set"): void {

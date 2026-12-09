@@ -38,14 +38,15 @@ const pageParam = z.coerce
   .default(1)
   .describe("Page number, starting at 1.");
 
+const perPageBase = z.coerce
+  .number()
+  .int()
+  .min(1)
+  .max(50)
+  .describe("Items per page (1-50).");
+
 const perPageParam = (fallback: number) =>
-  z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(50)
-    .default(fallback)
-    .describe(`Items per page (1-50). Defaults to ${fallback}.`);
+  perPageBase.default(fallback).describe(`Items per page (1-50). Defaults to ${fallback}.`);
 
 const yearParam = z.coerce
   .number()
@@ -54,18 +55,28 @@ const yearParam = z.coerce
   .max(2100)
   .describe("Season year, for example 2026.");
 
-export const homeQuerySchema = z.object({
-  page: pageParam,
-  perPage: perPageParam(24),
-});
-
 export const trendingQuerySchema = z.object({
+  view: z
+    .enum(["compact", "expanded"])
+    .optional()
+    .describe(
+      "Response projection. compact returns 9 fields, expanded returns 15. Defaults to expanded.",
+    ),
   page: pageParam,
-  perPage: perPageParam(21),
+  perPage: perPageBase
+    .optional()
+    .describe(
+      "Items per page (1-50). Defaults to 24 for compact and 21 for expanded.",
+    ),
   season: seasonSchema
     .optional()
     .describe("Season to browse. Defaults to the current UTC season."),
   year: yearParam.optional(),
+});
+
+export const listingQuerySchema = z.object({
+  page: pageParam,
+  perPage: perPageParam(24),
 });
 
 export const searchQuerySchema = z.object({
@@ -161,8 +172,8 @@ export const proxyVideoQuerySchema = z.object({
     .describe("Optional upstream Referer."),
 });
 
-export type HomeQuery = z.infer<typeof homeQuerySchema>;
 export type TrendingQuery = z.infer<typeof trendingQuerySchema>;
+export type ListingQuery = z.infer<typeof listingQuerySchema>;
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
 export type EpisodeQuery = z.infer<typeof episodeQuerySchema>;
 export type StreamQuery = z.infer<typeof streamQuerySchema>;

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { describeRoute, resolver } from "hono-openapi";
 import { getTrending } from "../controllers/browse.controller";
 import { validateQuery } from "../lib/validate";
-import { AnimeListResponseSchema } from "../schemas/anime";
+import { TrendingResponseSchema } from "../schemas/anime";
 import { ErrorSchema } from "../schemas/error";
 import { trendingQuerySchema } from "../schemas/params";
 
@@ -14,12 +14,12 @@ trendingRoutes.get(
     tags: ["Browse"],
     summary: "Get trending anime",
     description:
-      "A single page of trending anime for a season and year. Defaults to the current UTC season and year.",
+      "A single page of trending anime for a season and year. view=compact returns 9 fields per anime; view=expanded (the default) returns 15. Each view has its own GraphQL selection and cache entry. Defaults to the current UTC season and year.",
     responses: {
       200: {
         description: "Trending page",
         content: {
-          "application/json": { schema: resolver(AnimeListResponseSchema) },
+          "application/json": { schema: resolver(TrendingResponseSchema) },
         },
       },
       400: {
@@ -34,10 +34,7 @@ trendingRoutes.get(
   }),
   validateQuery(trendingQuerySchema),
   async (c) => {
-    c.header(
-      "Cache-Control",
-      "public, max-age=600, s-maxage=600",
-    );
+    c.header("Cache-Control", "public, max-age=43200, s-maxage=43200");
     return c.json(await getTrending(c.req.valid("query")));
   },
 );

@@ -22,8 +22,12 @@ function envInt(name: string, fallback: number): number {
  * from the media status; everything else is one value per response type.
  */
 export const CACHE_TTL = {
-  home: envTtl("CACHE_TTL_HOME", 1_800),
-  trending: envTtl("CACHE_TTL_TRENDING", 1_800),
+  topAiring: envTtl("CACHE_TTL_TOP_AIRING", 21_600),
+  upcoming: envTtl("CACHE_TTL_UPCOMING", 259_200),
+  trendingCompact: envTtl("CACHE_TTL_TRENDING_COMPACT", 43_200),
+  trendingExpanded: envTtl("CACHE_TTL_TRENDING_EXPANDED", 43_200),
+  popular: envTtl("CACHE_TTL_POPULAR", 604_800),
+  topRated: envTtl("CACHE_TTL_TOP_RATED", 604_800),
   search: envTtl("CACHE_TTL_SEARCH", 600),
   detail: envTtl("CACHE_TTL_DETAIL", 86_400),
   episodes: envTtl("CACHE_TTL_EPISODES", 3_600),

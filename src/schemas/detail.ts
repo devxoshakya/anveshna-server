@@ -1,18 +1,28 @@
 import { z } from "zod";
-import { AnimeSchema } from "./anime";
+import { CompactAnimeSchema, TitleSchema } from "./anime";
 
-export const TitleSchema = z.object({
-  romaji: z.string().nullable(),
-  english: z.string().nullable(),
-  native: z.string().nullable(),
-  userPreferred: z.string().nullable(),
+export { TitleSchema };
+
+const dateSchema = z.object({
+  year: z.number().int().nullable(),
+  month: z.number().int().nullable(),
+  day: z.number().int().nullable(),
 });
 
+/**
+ * Episode and stream responses still describe the anime with the original flat
+ * summary shape.
+ */
 export const AnimeSummarySchema = z.object({
   id: z.number().int(),
   alId: z.number().int(),
   malId: z.number().int().nullable(),
-  title: TitleSchema,
+  title: z.object({
+    romaji: z.string().nullable(),
+    english: z.string().nullable(),
+    native: z.string().nullable(),
+    userPreferred: z.string().nullable(),
+  }),
   image: z.string().nullable(),
   cover: z.string().nullable(),
   coverImage: z.string().nullable(),
@@ -30,118 +40,55 @@ export const AnimeSummarySchema = z.object({
   popularity: z.number().int().nullable(),
 });
 
-export const TagSchema = z.object({
+export const RelationMediaSchema = z.object({
   id: z.number().int(),
-  name: z.string(),
-  description: z.string().nullable(),
-  category: z.string().nullable(),
-  rank: z.number().int().nullable(),
-  isGeneralSpoiler: z.boolean(),
-  isMediaSpoiler: z.boolean(),
-  isAdult: z.boolean(),
-});
-
-export const StudioSchema = z.object({
-  id: z.number().int(),
-  name: z.string(),
-  siteUrl: z.string().nullable(),
-  isMain: z.boolean(),
+  title: TitleSchema,
+  image: z.string().nullable(),
+  cover: z.string().nullable(),
+  format: z.string().nullable(),
+  year: z.number().int().nullable(),
 });
 
 export const RelationSchema = z.object({
-  relationType: z.string(),
-  media: AnimeSummarySchema,
+  relationType: z.enum(["PREQUEL", "SEQUEL"]),
+  media: RelationMediaSchema,
 });
 
-export const CharacterSchema = z.object({
-  id: z.number().int(),
-  role: z.string(),
-  name: z.object({
-    full: z.string().nullable(),
-    native: z.string().nullable(),
-    alternative: z.array(z.string()),
-  }),
-  image: z.string().nullable(),
-  description: z.string().nullable(),
-  siteUrl: z.string().nullable(),
-  voiceActors: z.array(
-    z.object({
-      id: z.number().int(),
-      name: z.string().nullable(),
-      nativeName: z.string().nullable(),
-      image: z.string().nullable(),
-      language: z.string().nullable(),
-    }),
-  ),
-});
+export const RecommendationMediaSchema = CompactAnimeSchema;
 
 export const RecommendationSchema = z.object({
   rating: z.number().int(),
-  media: AnimeSummarySchema,
+  media: RecommendationMediaSchema,
 });
 
-export const ExternalLinkSchema = z.object({
+export const AnimeDetailSchema = z.object({
   id: z.number().int(),
-  url: z.string(),
-  site: z.string(),
-  type: z.string().nullable(),
-});
-
-export const StreamingEpisodeSchema = z.object({
-  title: z.string(),
-  thumbnail: z.string().nullable(),
-  url: z.string(),
-  site: z.string(),
-});
-
-export const RankingSchema = z.object({
-  rank: z.number().int(),
-  type: z.string(),
-  allTime: z.boolean().nullable(),
+  malId: z.number().int().nullable(),
+  title: TitleSchema,
+  image: z.string().nullable(),
+  cover: z.string().nullable(),
+  description: z.string().nullable(),
+  genres: z.array(z.string()),
+  format: z.string().nullable(),
+  status: z.string().nullable(),
+  rating: z.number().int().nullable(),
+  totalEpisodes: z.number().int().nullable(),
+  currentEpisode: z.number().int().nullable(),
+  duration: z.number().int().nullable(),
   season: z.string().nullable(),
   year: z.number().int().nullable(),
-  context: z.string(),
-});
-
-export const NextAiringEpisodeSchema = z.object({
-  episode: z.number().int(),
-  airingAt: z.number().int(),
-  timeUntilAiring: z.number().int(),
-});
-
-export const MalPictureSchema = z.object({
-  image: z.string(),
-  thumbnail: z.string().nullable(),
-});
-
-export const MalEnrichmentSchema = z.object({
-  malId: z.number().int(),
-  score: z.number().nullable(),
-  scoredBy: z.number().int().nullable(),
-  pictures: z.array(MalPictureSchema),
-});
-
-export const AnimeDetailSchema = AnimeSchema.extend({
-  bannerImage: z.string().nullable(),
-  endDate: z.string().nullable(),
-  source: z.string().nullable(),
+  startDate: dateSchema.nullable(),
+  endDate: dateSchema.nullable(),
   countryOfOrigin: z.string().nullable(),
-  favourites: z.number().int().nullable(),
-  synonyms: z.array(z.string()),
-  tags: z.array(TagSchema),
-  studios: z.array(StudioSchema),
+  isAdult: z.boolean(),
+  studios: z.array(z.object({ name: z.string() })),
+  trailer: z.object({ id: z.string().nullable() }).nullable(),
+  siteUrl: z.string().nullable(),
   relations: z.array(RelationSchema),
-  characters: z.object({
-    hasNextPage: z.boolean(),
-    items: z.array(CharacterSchema),
-  }),
   recommendations: z.array(RecommendationSchema),
-  externalLinks: z.array(ExternalLinkSchema),
-  streamingEpisodes: z.array(StreamingEpisodeSchema),
-  rankings: z.array(RankingSchema),
-  nextAiringEpisode: NextAiringEpisodeSchema.nullable(),
-  mal: MalEnrichmentSchema.nullable(),
 });
 
 export type AnimeDetail = z.infer<typeof AnimeDetailSchema>;
 export type AnimeSummary = z.infer<typeof AnimeSummarySchema>;
+export type RelationMedia = z.infer<typeof RelationMediaSchema>;
+export type RecommendationMedia = z.infer<typeof RecommendationMediaSchema>;
