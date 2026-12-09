@@ -12,6 +12,8 @@ describe("app wiring", () => {
 
     expect(spec.paths["/api/home"]).toBeDefined();
     expect(spec.paths["/api/trending"]).toBeDefined();
+    expect(spec.paths["/api/popular"]).toBeDefined();
+    expect(spec.paths["/api/top-rated"]).toBeDefined();
     expect(spec.paths["/api/search"]).toBeDefined();
     expect(spec.paths["/api/proxy/hls"]).toBeDefined();
     expect(spec.paths["/api/proxy/subtitle"]).toBeDefined();

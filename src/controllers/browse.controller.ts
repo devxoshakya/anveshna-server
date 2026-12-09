@@ -1,40 +1,126 @@
 import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
-import { mapAnime, toPagination } from "../mappers/anime";
-import type { SearchQuery, TrendingQuery } from "../schemas/params";
-import { fetchMediaPage } from "../services/anilist";
+import { recordCacheRefresh } from "../lib/metrics";
+import {
+  mapAnime,
+  mapCompactAnime,
+  mapExpandedAnime,
+  toPagination,
+} from "../mappers/anime";
+import type { ListingQuery, SearchQuery, TrendingQuery } from "../schemas/params";
+import {
+  fetchMediaPage,
+  fetchPopular,
+  fetchTopRated,
+  fetchTrendingCompact,
+  fetchTrendingExpanded,
+} from "../services/anilist";
 import { currentSeason } from "../utils/season";
 
 type Deps = {
   fetchMediaPage: typeof fetchMediaPage;
+  fetchTrendingCompact: typeof fetchTrendingCompact;
+  fetchTrendingExpanded: typeof fetchTrendingExpanded;
+  fetchPopular: typeof fetchPopular;
+  fetchTopRated: typeof fetchTopRated;
+};
+
+const defaultDeps: Deps = {
+  fetchMediaPage,
+  fetchTrendingCompact,
+  fetchTrendingExpanded,
+  fetchPopular,
+  fetchTopRated,
 };
 
 export async function getTrending(
   query: TrendingQuery,
-  deps: Deps = { fetchMediaPage },
+  deps: Deps = defaultDeps,
 ) {
   const now = currentSeason();
   const season = query.season ?? now.season;
   const year = query.year ?? now.year;
+  const view = query.view ?? "expanded";
+  const perPage = query.perPage ?? (view === "compact" ? 24 : 21);
+  const page = query.page;
 
-  return responseCache.getOrSet(
-    cacheKey("trending", {
-      page: query.page,
-      perPage: query.perPage,
-      season,
-      year,
-    }),
-    CACHE_TTL.trending,
+  if (view === "compact") {
+    // Distinct GraphQL selection and cache entry from expanded trending.
+    const result = await responseCache.getOrSet(
+      `trending:compact:${season}:${year}:${page}:${perPage}`,
+      CACHE_TTL.trendingCompact,
+      async () => {
+        recordCacheRefresh("trending_compact");
+        const upstream = await deps.fetchTrendingCompact({
+          page,
+          perPage,
+          season,
+          year,
+        });
+
+        return {
+          data: (upstream.media ?? []).map(mapCompactAnime),
+          pagination: toPagination(upstream.pageInfo),
+        };
+      },
+    );
+
+    return result;
+  }
+
+  const result = await responseCache.getOrSet(
+    `trending:expanded:${season}:${year}:${page}:${perPage}`,
+    CACHE_TTL.trendingExpanded,
     async () => {
-      const page = await deps.fetchMediaPage({
-        page: query.page,
-        perPage: query.perPage,
+      recordCacheRefresh("trending_expanded");
+      const upstream = await deps.fetchTrendingExpanded({
+        page,
+        perPage,
         season,
         year,
-        sort: "TRENDING_DESC",
       });
 
       return {
-        data: (page.media ?? []).map(mapAnime),
+        data: (upstream.media ?? []).map(mapExpandedAnime),
+        pagination: toPagination(upstream.pageInfo),
+      };
+    },
+  );
+
+  return result;
+}
+
+export async function getPopular(
+  query: ListingQuery,
+  deps: Deps = defaultDeps,
+) {
+  return responseCache.getOrSet(
+    `popular:${query.page}:${query.perPage}`,
+    CACHE_TTL.popular,
+    async () => {
+      recordCacheRefresh("popular");
+      const page = await deps.fetchPopular(query.page, query.perPage);
+
+      return {
+        data: (page.media ?? []).map(mapCompactAnime),
+        pagination: toPagination(page.pageInfo),
+      };
+    },
+  );
+}
+
+export async function getTopRated(
+  query: ListingQuery,
+  deps: Deps = defaultDeps,
+) {
+  return responseCache.getOrSet(
+    `top-rated:${query.page}:${query.perPage}`,
+    CACHE_TTL.topRated,
+    async () => {
+      recordCacheRefresh("top_rated");
+      const page = await deps.fetchTopRated(query.page, query.perPage);
+
+      return {
+        data: (page.media ?? []).map(mapCompactAnime),
         pagination: toPagination(page.pageInfo),
       };
     },
@@ -43,7 +129,7 @@ export async function getTrending(
 
 export async function searchAnime(
   query: SearchQuery,
-  deps: Deps = { fetchMediaPage },
+  deps: Pick<Deps, "fetchMediaPage"> = defaultDeps,
 ) {
   const genres = query.genres
     ?.split(",")

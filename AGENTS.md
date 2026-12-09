@@ -9,12 +9,11 @@ A read-only REST facade for the Anveshna anime UI. It combines the public
 AniList GraphQL API with two streaming providers and a small MAL enrichment
 layer:
 
-- AniList: listings, characters, relations, recommendations, tags, studios,
-  external links, trailer, rankings, next airing data.
+- AniList: field-selected listings, 24-field detail, relations,
+  recommendations, studios, trailer and next airing data.
 - Anikoto: title/slug-based sub, dub and raw servers.
 - MegaPlay: AniList/MAL-ID-native sub, dub and raw streams.
-- MAL: score, picture gallery, and the bulk episode list used for episode
-  metadata fallbacks.
+- MAL: the bulk episode list used for episode metadata fallbacks.
 - TMDB: episode title, description, release date and high-resolution still
   (optional, needs `TMDB_API_KEY`).
 - AniSkip: intro/outro skip times for stream responses, keyed by MAL ID and
@@ -75,13 +74,13 @@ src/
     anime.controller.ts       Detail, episodes, streams
   services/
     anilist.ts                GraphQL queries, upstream types, timeout
-    detail.ts                 Full detail + MAL enrichment
+    detail.ts                 One-query detail DTO
     episodes.ts               Merged provider episode list
     streams.ts                Aggregated stream resolution
     proxy.ts                  HLS rewrite, binary segment proxy, SRT -> VTT, SSRF guard
   mappers/
-    anime.ts                  AniList Media -> API Anime, pagination
-    detail.ts                 Detail sections and compact relation media
+    anime.ts                  Compact/expanded/search DTOs, pagination
+    detail.ts                 Detail, relation and recommendation DTOs
   providers/
     http.ts                   Axios clients for provider origins
     cache.ts                  Redis-backed provider cache (async get/set)
@@ -185,13 +184,9 @@ Home:
 ```json
 {
   "data": {
-    "trending": [],
-    "popular": [],
-    "topRated": [],
     "topAiring": [],
     "upcoming": []
-  },
-  "pagination": { "...": "trending pagination" }
+  }
 }
 ```
 
@@ -209,13 +204,20 @@ Codes: `VALIDATION_ERROR` (400), `NOT_FOUND` (404), `UPSTREAM_ERROR` (502),
 Common:
 
 - `page`: integer >= 1, default 1.
-- `perPage`: integer 1..50, default 24 (home), 21 (trending), 17 (search).
+- `perPage`: integer 1..50. Defaults: 24 (compact trending, popular, top
+  rated), 21 (expanded trending), 17 (search).
 
-`/api/home`: `page`, `perPage`. Every shelf is fetched with `perPage` items.
+`/api/home` takes no query parameters. It returns six top-airing anime and six
+upcoming anime for the next UTC season.
 
-`/api/trending`: `page`, `perPage`, `season`, `year`.
-`season` is one of `WINTER`, `SPRING`, `SUMMER`, `FALL`; defaults to the
-current UTC season. `year` defaults to the current UTC year.
+`/api/trending`: `view`, `page`, `perPage`, `season`, `year`.
+`view` is `compact` (9 fields) or `expanded` (15 fields) and defaults to
+`expanded`; each view has its own GraphQL query and cache entry. `season` is one
+of `WINTER`, `SPRING`, `SUMMER`, `FALL`; defaults to the current UTC season.
+`year` defaults to the current UTC year. Sorting stays `TRENDING_DESC`.
+
+`/api/popular`: `page`, `perPage`; all-time popularity sort.
+`/api/top-rated`: `page`, `perPage`; score sort.
 
 `/api/search`:
 
@@ -228,9 +230,37 @@ current UTC season. `year` defaults to the current UTC year.
   `FAVOURITES_DESC`, `TITLE_ROMAJI`, `TITLE_ENGLISH`; default
   `POPULARITY_DESC`.
 
-### Anime list object
+### Listing projections
 
-Flat shape, compatible with the fields the existing UI reads:
+All listing endpoints are field-whitelisted; they do not return the legacy flat
+object or aliases.
+
+Compact (`/api/trending?view=compact`, `/api/popular`, `/api/top-rated`):
+
+```ts
+{
+  id,
+  title: { english, romaji, userPreferred },
+  image, color, format, status, year, totalEpisodes, rating
+}
+```
+
+Expanded (`/api/trending`, the default view): compact plus
+`cover, currentEpisode, description, genres, duration, season`.
+
+Top airing (`/api/home`): expanded minus `season`.
+Upcoming (`/api/home`): compact plus `season` and
+`startDate: { year, month, day }`.
+
+`image` is `coverImage.large`; `cover` is `bannerImage`, then the poster.
+`rating` is AniList `averageScore` (0-100). `currentEpisode` is the last aired
+episode (`nextAiringEpisode.episode - 1`), the total for finished shows,
+otherwise null. Pagination is always AniList's actual `pageInfo`, per endpoint.
+
+`/api/search` keeps the original flat object below; it has no projection
+parameter.
+
+### Search anime object
 
 ```ts
 {
@@ -245,44 +275,39 @@ Flat shape, compatible with the fields the existing UI reads:
 }
 ```
 
-`rating` and `score` both come from AniList `averageScore` (0-100), falling
-back to `meanScore`. `currentEpisode` is the last aired episode
-(`nextAiringEpisode.episode - 1`), the total for finished shows, otherwise null.
-`image` is `coverImage.large` (or `extraLarge`). `cover` is `bannerImage`, then
-`extraLarge`, then `image`, so hero consumers normally see distinct art.
-
 ### `/api/anime/:id`
 
-Returns one `data` object: the list anime shape plus:
+Returns one `data` object with exactly 24 top-level fields:
 
 ```ts
 {
-  bannerImage, endDate, source, countryOfOrigin, favourites, synonyms,
-  tags: [{ id, name, description, category, rank, isGeneralSpoiler, isMediaSpoiler, isAdult }],
-  studios: [{ id, name, siteUrl, isMain }],
-  relations: [{ relationType, media: AnimeSummary }],
-  characters: {
-    hasNextPage,
-    items: [{
-      id, role, name: { full, native, alternative }, image, description, siteUrl,
-      voiceActors: [{ id, name, nativeName, image, language }]
-    }]
-  },
-  recommendations: [{ rating, media: AnimeSummary }],
-  externalLinks: [{ id, url, site, type }],
-  streamingEpisodes: [{ title, thumbnail, url, site }],
-  rankings: [{ rank, type, allTime, season, year, context }],
-  nextAiringEpisode: { episode, airingAt, timeUntilAiring } | null,
-  mal: {
-    malId, score, scoredBy,
-    pictures: [{ image, thumbnail }]
-  } | null
+  id, malId,
+  title: { english, romaji, userPreferred },
+  image, cover, description, genres,
+  format, status, rating, totalEpisodes, currentEpisode, duration,
+  season, year,
+  startDate: { year, month, day } | null,
+  endDate: { year, month, day } | null,
+  countryOfOrigin, isAdult,
+  studios: [{ name }],
+  trailer: { id } | null,
+  siteUrl,
+  relations: [{
+    relationType: "PREQUEL" | "SEQUEL",
+    media: { id, title, image, cover, format, year }
+  }],
+  recommendations: [{
+    rating,
+    media: { id, title, image, color, format, status, year, totalEpisodes, rating }
+  }]
 }
 ```
 
-Characters are limited to 25 per request and report `hasNextPage`.
-Recommendations are limited to 12. MAL is optional; if it fails, the AniList
-payload is still returned.
+Only PREQUEL and SEQUEL relations are returned. Recommendations are limited to
+12. Characters, tags, external links, streaming episodes, rankings, next-airing
+data and the MAL score gallery are no longer part of this payload; the one
+detail GraphQL query contains none of them. `malId` is the AniList `idMal`.
+
 
 ### `/api/anime/:id/episodes`
 
@@ -397,13 +422,29 @@ configured TTLs:
 
 - Mapping / TMDB: 7 days (`CACHE_TTL_MAPPING`). Also used by the TMDB
   show/season cache.
-- Anime metadata: 24 hours (`CACHE_TTL_DETAIL`).
+- Top airing: 6 hours (`CACHE_TTL_TOP_AIRING`). Upcoming: 3 days
+  (`CACHE_TTL_UPCOMING`). The two home shelves are refreshed independently.
+- Trending compact / expanded: 12 hours (`CACHE_TTL_TRENDING_COMPACT`,
+  `CACHE_TTL_TRENDING_EXPANDED`).
+- Popular / top rated: 7 days (`CACHE_TTL_POPULAR`, `CACHE_TTL_TOP_RATED`).
+- Anime detail: 24 hours (`CACHE_TTL_DETAIL`).
 - Episode lists: 1 hour ongoing (`CACHE_TTL_EPISODES`), 24 hours completed
   (`CACHE_TTL_EPISODES_COMPLETED`). A payload whose TMDB metadata is incomplete
   is cached for 30 seconds instead.
-- Home/trending: 30 minutes. Search: 10 minutes.
+- Search: 10 minutes.
 - Resolved streams: 5 minutes (`CACHE_TTL_STREAM`).
 - Negative/transient results: 90 seconds (`CACHE_TTL_TRANSIENT`).
+
+Optimized keys are versioned (`v2:...`); the Redis store adds the
+`anveshna:v2:` namespace, so the stored keys are
+`anveshna:v2:home:top-airing:6`,
+`anveshna:v2:home:upcoming:6:{season}:{year}`,
+`anveshna:v2:trending:compact:{season}:{year}:{page}:{perPage}`,
+`anveshna:v2:trending:expanded:{season}:{year}:{page}:{perPage}`,
+`anveshna:v2:popular:{page}:{perPage}`,
+`anveshna:v2:top-rated:{page}:{perPage}` and
+`anveshna:v2:anime:{id}`. Cached values are the mapped DTOs, not upstream
+payloads, so a hit needs no mapping and no AniList call.
 
 TTLs are jittered downward by 0-10%. A Redis read failure returns a controlled
 `503 CACHE_UNAVAILABLE` with `Retry-After`; a short breaker prevents an upstream
@@ -411,9 +452,10 @@ storm. See `docs/REDIS_MIGRATION.md`.
 
 Response `Cache-Control`:
 
-- Home: 5 minutes.
-- Trending: 10 minutes (existing route).
-- Search: 1 minute (existing route).
+- Home: 6 hours.
+- Trending: 12 hours.
+- Popular / top rated: 7 days.
+- Search: 1 minute.
 - Detail: 6 hours.
 - Episodes: 1 hour; 30 seconds when a TMDB lookup failed transiently and the
   payload is therefore partial.
@@ -460,10 +502,10 @@ does not require Docker Compose there.
 7. **Streams return every source.** The stream route resolves all matching
    servers, not a single best result. Per-server failures are part of the
    response so the UI can fall back without losing successful sources.
-8. **MAL is intentionally narrow.** MAL supplies only the score and picture
-   gallery. AniList supplies characters, relations, recommendations and the rest
-   of the metadata. MAL requests are serialized with a delay because MAL rate
-   limits aggressively.
+8. **MAL is intentionally narrow.** MAL supplies the bulk episode rows used by
+   the episode list; the detail page no longer calls MAL (decision 37).
+   AniList supplies every other field. MAL requests are serialized with a delay
+   because MAL rate limits aggressively.
 9. **DesiDub was removed.** The Hindi provider was dropped: its origin serves
    Cloudflare's managed challenge to every plain HTTP client (clearance cookies
    included) and was rebuilt as a client-rendered app, so it needed both a
@@ -656,6 +698,30 @@ does not require Docker Compose there.
     the body. Access logs carry method, route pattern, status, `duration_ms` and
     cache hit/miss. `LOG_LEVEL` defaults to `info`; debug is opt-in.
 
+36. **List endpoints are field-whitelisted projections.** `/api/home` returns
+    only six top-airing and six upcoming anime, cached and refreshed
+    independently; `/api/trending` gained `view=compact|expanded` with separate
+    GraphQL selections and cache entries, and `/api/popular` and
+    `/api/top-rated` are new compact listings. Upstream GraphQL selections
+    match the response (no fetch-then-trim). Search keeps its legacy flat shape
+    because it has no projection parameter. Exact byte deltas are recorded in
+    `API_REFACTOR_REPORT.md`.
+
+37. **Detail is one 24-field query, no MAL fan-out.** `/api/anime/:id` selects
+    only the fields it returns: core metadata, studios by name, trailer id,
+    PREQUEL/SEQUEL relations and 12 recommendations. The small `idMal` query and
+    the MAL score/picture scrape were removed, so a miss is one AniList request;
+    the detail TTL is unchanged. Characters, tags, links, rankings and
+    next-airing data were dropped from this payload by contract, not by
+    accident.
+
+38. **Optimized datasets have their own TTLs and keys.** TTLs live in
+    `CACHE_TTL` (`CACHE_TTL_TOP_AIRING`, `_UPCOMING`, `_TRENDING_COMPACT`,
+    `_TRENDING_EXPANDED`, `_POPULAR`, `_TOP_RATED`) and are cached as mapped
+    DTOs under versioned keys. New routes `/api/popular` and `/api/top-rated`
+    reuse the browse rate limit. `anveshna_cache_refresh_total{dataset}` makes
+    expiry-driven refreshes visible without a per-key cardinality risk.
+
 ## Out of scope / known limits
 
 - Redis is the only response cache; there is no background refresh.
@@ -674,7 +740,8 @@ does not require Docker Compose there.
   publishes with no date anywhere cannot be year-matched either.
 - Proxy targets are checked for obvious private hosts, but DNS rebinding and
   redirects are not fully prevented. Use VM egress rules if this matters.
-- The detail route returns 25 characters and 12 recommendations per request.
+- The detail route returns 12 recommendations and only PREQUEL/SEQUEL
+  relations per request.
 
 ## Change checklist
 

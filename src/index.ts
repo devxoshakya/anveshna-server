@@ -42,6 +42,8 @@ app.get("/", (c) =>
     endpoints: [
       "/api/home",
       "/api/trending",
+      "/api/popular",
+      "/api/top-rated",
       "/api/search",
       "/api/anime/:id",
       "/api/anime/:id/episodes",
@@ -71,7 +73,7 @@ const openApiOptions: Partial<GenerateSpecOptions> = {
         },
         {
           name: "Browse",
-          description: "Trending and search listings.",
+          description: "Trending, popular, top rated and search listings.",
         },
         {
           name: "Anime",

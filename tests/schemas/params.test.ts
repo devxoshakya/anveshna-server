@@ -3,7 +3,7 @@ import {
   animeIdParamSchema,
   episodeParamSchema,
   episodeQuerySchema,
-  homeQuerySchema,
+  listingQuerySchema,
   proxyQuerySchema,
   searchQuerySchema,
   streamQuerySchema,
@@ -12,8 +12,12 @@ import {
 
 describe("query schemas", () => {
   test("applies the UI defaults", () => {
-    expect(homeQuerySchema.parse({})).toEqual({ page: 1, perPage: 24 });
-    expect(trendingQuerySchema.parse({})).toEqual({ page: 1, perPage: 21 });
+    expect(listingQuerySchema.parse({})).toEqual({ page: 1, perPage: 24 });
+    expect(trendingQuerySchema.parse({})).toEqual({ page: 1 });
+    expect(trendingQuerySchema.parse({ view: "compact" })).toEqual({
+      page: 1,
+      view: "compact",
+    });
     expect(searchQuerySchema.parse({})).toMatchObject({
       page: 1,
       perPage: 17,

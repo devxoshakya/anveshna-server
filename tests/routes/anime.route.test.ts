@@ -17,7 +17,7 @@ function stubMedia(media: unknown, status = 200) {
 }
 
 describe("GET /api/anime/:id", () => {
-  test("returns the full detail payload without a MAL lookup when idMal is null", async () => {
+  test("returns the 24-field detail payload in one AniList request", async () => {
     stubMedia({ ...detailMedia, idMal: null });
 
     const response = await app.request("/api/anime/154587");
@@ -26,16 +26,18 @@ describe("GET /api/anime/:id", () => {
     const body = (await response.json()) as {
       data: {
         id: number;
-        characters: { items: unknown[] };
+        malId: number | null;
+        studios: unknown[];
         relations: unknown[];
-        mal: unknown;
+        recommendations: unknown[];
       };
     };
 
     expect(body.data.id).toBe(154587);
-    expect(body.data.characters.items).toHaveLength(1);
+    expect(body.data.malId).toBeNull();
+    expect(body.data.studios).toEqual([{ name: "MADHOUSE" }]);
     expect(body.data.relations).toHaveLength(1);
-    expect(body.data.mal).toBeNull();
+    expect(body.data.recommendations).toHaveLength(1);
     expect(response.headers.get("cache-control")).toContain("max-age=21600");
   });
 

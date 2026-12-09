@@ -1,5 +1,5 @@
 import { trackProviderCall } from "../lib/metrics";
-import { currentSeason, nextSeason, type Season } from "../utils/season";
+import type { Season } from "../utils/season";
 
 const ANILIST_URL = "https://graphql.anilist.co";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -22,6 +22,12 @@ export type AniListDate = {
   year: number | null;
   month: number | null;
   day: number | null;
+} | null;
+
+export type AniListTitle = {
+  english: string | null;
+  romaji: string | null;
+  userPreferred: string | null;
 } | null;
 
 export type AniListMedia = {
@@ -66,6 +72,121 @@ export type AniListMedia = {
   siteUrl: string | null;
 };
 
+/** Selection used by the compact listing endpoints. */
+export type AniListCompactMedia = {
+  id: number;
+  title: AniListTitle;
+  coverImage: {
+    large: string | null;
+    color: string | null;
+  } | null;
+  format: string | null;
+  status: string | null;
+  seasonYear: number | null;
+  startDate: AniListDate;
+  episodes: number | null;
+  averageScore: number | null;
+};
+
+/** Compact plus the fields the expanded trending card renders. */
+export type AniListExpandedMedia = AniListCompactMedia & {
+  bannerImage: string | null;
+  description: string | null;
+  genres: string[] | null;
+  duration: number | null;
+  season: string | null;
+  nextAiringEpisode: {
+    episode: number;
+  } | null;
+};
+
+export type AniListTopAiringMedia = Omit<AniListExpandedMedia, "season">;
+
+export type AniListUpcomingMedia = AniListCompactMedia & {
+  season: string | null;
+};
+
+export type AniListRelationMedia = {
+  id: number;
+  title: AniListTitle;
+  coverImage: {
+    large: string | null;
+    extraLarge: string | null;
+  } | null;
+  bannerImage: string | null;
+  format: string | null;
+  seasonYear: number | null;
+  startDate: AniListDate;
+};
+
+export type AniListRecommendationMedia = {
+  id: number;
+  title: AniListTitle;
+  coverImage: {
+    large: string | null;
+    color: string | null;
+  } | null;
+  format: string | null;
+  status: string | null;
+  seasonYear: number | null;
+  startDate: AniListDate;
+  episodes: number | null;
+  averageScore: number | null;
+};
+
+export type AniListDetailMedia = {
+  id: number;
+  idMal: number | null;
+  title: {
+    romaji: string | null;
+    english: string | null;
+    native: string | null;
+    userPreferred: string | null;
+  } | null;
+  description: string | null;
+  coverImage: {
+    extraLarge: string | null;
+    large: string | null;
+    color: string | null;
+  } | null;
+  bannerImage: string | null;
+  format: string | null;
+  status: string | null;
+  season: string | null;
+  seasonYear: number | null;
+  startDate: AniListDate;
+  endDate: AniListDate;
+  episodes: number | null;
+  duration: number | null;
+  averageScore: number | null;
+  meanScore: number | null;
+  genres: string[] | null;
+  isAdult: boolean | null;
+  countryOfOrigin: string | null;
+  siteUrl: string | null;
+  nextAiringEpisode: {
+    episode: number;
+  } | null;
+  studios: {
+    edges: Array<{ node: { name: string } }> | null;
+  } | null;
+  trailer: {
+    id: string | null;
+  } | null;
+  relations: {
+    edges: Array<{
+      relationType: string;
+      node: AniListRelationMedia;
+    }> | null;
+  } | null;
+  recommendations: {
+    nodes: Array<{
+      rating: number;
+      mediaRecommendation: AniListRecommendationMedia | null;
+    }> | null;
+  } | null;
+};
+
 export type AniListPageInfo = {
   currentPage: number;
   hasNextPage: boolean;
@@ -74,18 +195,14 @@ export type AniListPageInfo = {
   total: number;
 };
 
-export type AniListPage = {
+export type AniListPageOf<T> = {
   pageInfo: AniListPageInfo;
-  media: AniListMedia[] | null;
+  media: T[] | null;
 };
 
-export type HomeFeed = {
-  trending: AniListPage;
-  popular: AniListPage;
-  topRated: AniListPage;
-  topAiring: AniListPage;
-  upcoming: AniListPage;
-};
+export type AniListPage = AniListPageOf<AniListMedia>;
+export type AniListCompactPage = AniListPageOf<AniListCompactMedia>;
+export type AniListExpandedPage = AniListPageOf<AniListExpandedMedia>;
 
 export type AniListSummaryMedia = {
   id: number;
@@ -104,121 +221,13 @@ export type AniListSummaryMedia = {
   popularity: number | null;
 };
 
-export type AniListTag = {
-  id: number;
-  name: string;
-  description: string | null;
-  category: string | null;
-  rank: number | null;
-  isGeneralSpoiler: boolean | null;
-  isMediaSpoiler: boolean | null;
-  isAdult: boolean | null;
-};
-
-export type AniListStudio = {
-  isMain: boolean;
-  node: {
-    id: number;
-    name: string;
-    siteUrl: string | null;
-  };
-};
-
-export type AniListCharacter = {
-  id: number;
-  name: {
-    full: string | null;
-    native: string | null;
-    alternative: string[] | null;
-  } | null;
-  image: {
-    large: string | null;
-    medium: string | null;
-  } | null;
-  description: string | null;
-  siteUrl: string | null;
-};
-
-export type AniListVoiceActor = {
-  id: number;
-  name: {
-    full: string | null;
-    native: string | null;
-  } | null;
-  image: {
-    large: string | null;
-  } | null;
-  languageV2: string | null;
-};
-
-export type AniListRelation = {
-  relationType: string;
-  node: AniListSummaryMedia;
-};
-
-export type AniListCharacterEdge = {
-  role: string;
-  node: AniListCharacter;
-  voiceActors: AniListVoiceActor[] | null;
-};
-
-export type AniListRecommendation = {
-  rating: number;
-  mediaRecommendation: AniListSummaryMedia | null;
-};
-
-export type AniListExternalLink = {
-  id: number;
-  url: string;
-  site: string;
-  type: string | null;
-};
-
-export type AniListStreamingEpisode = {
-  title: string;
-  thumbnail: string | null;
-  url: string;
-  site: string;
-};
-
-export type AniListRanking = {
-  rank: number;
-  type: string;
-  allTime: boolean | null;
-  season: string | null;
-  year: number | null;
-  context: string;
-};
-
 export type AniListMediaBasic = AniListMedia & {
-  streamingEpisodes: AniListStreamingEpisode[] | null;
-};
-
-export type AniListMediaDetail = AniListMedia & {
-  synonyms: string[] | null;
-  endDate: AniListDate;
-  source: string | null;
-  countryOfOrigin: string | null;
-  favourites: number | null;
-  tags: AniListTag[] | null;
-  studios: {
-    edges: AniListStudio[] | null;
-  } | null;
-  relations: {
-    edges: AniListRelation[] | null;
-  } | null;
-  characters: {
-    pageInfo: {
-      hasNextPage: boolean;
-    };
-    edges: AniListCharacterEdge[] | null;
-  } | null;
-  recommendations: {
-    nodes: AniListRecommendation[] | null;
-  } | null;
-  externalLinks: AniListExternalLink[] | null;
-  streamingEpisodes: AniListStreamingEpisode[] | null;
-  rankings: AniListRanking[] | null;
+  streamingEpisodes: Array<{
+    title: string;
+    thumbnail: string | null;
+    url: string;
+    site: string;
+  }> | null;
 };
 
 export type MediaPageInput = {
@@ -243,83 +252,153 @@ const PAGE_INFO = `
   }
 `;
 
-const MEDIA_FIELDS = `
-fragment MediaFields on Media {
+const COMPACT_FIELDS = `
+fragment CompactMedia on Media {
   id
-  idMal
-  title { romaji english native userPreferred }
-  description(asHtml: false)
-  coverImage { extraLarge large color }
-  bannerImage
-  type
+  title { english romaji userPreferred }
+  coverImage { large color }
   format
   status
-  season
   seasonYear
-  startDate { year month day }
+  startDate { year }
   episodes
-  duration
   averageScore
-  meanScore
-  popularity
-  genres
-  isAdult
-  nextAiringEpisode { episode airingAt timeUntilAiring }
-  trailer { id site thumbnail }
-  siteUrl
 }
 `;
 
-/**
- * One request with aliases keeps the integrated home feed to a single
- * AniList round trip instead of five.
- */
-const HOME_QUERY = `
-query Home(
-  $page: Int!
-  $perPage: Int!
-  $shelfPerPage: Int!
-  $currentSeason: MediaSeason!
-  $currentYear: Int!
-  $nextSeason: MediaSeason!
-  $nextYear: Int!
-) {
-  trending: Page(page: $page, perPage: $perPage) {
-    ${PAGE_INFO}
-    media(type: ANIME, sort: [TRENDING_DESC], isAdult: false) { ...MediaFields }
-  }
-  popular: Page(page: $page, perPage: $perPage) {
-    ${PAGE_INFO}
-    media(type: ANIME, sort: [POPULARITY_DESC], isAdult: false) { ...MediaFields }
-  }
-  topRated: Page(page: $page, perPage: $perPage) {
-    ${PAGE_INFO}
-    media(type: ANIME, sort: [SCORE_DESC], isAdult: false) { ...MediaFields }
-  }
-  topAiring: Page(page: 1, perPage: $shelfPerPage) {
+const EXPANDED_FIELDS = `
+fragment ExpandedMedia on Media {
+  ...CompactMedia
+  bannerImage
+  description(asHtml: false)
+  genres
+  duration
+  season
+  nextAiringEpisode { episode }
+}
+`;
+
+const TOP_AIRING_QUERY = `
+query TopAiring($perPage: Int!) {
+  Page(page: 1, perPage: $perPage) {
     ${PAGE_INFO}
     media(
       type: ANIME
       status: RELEASING
-      season: $currentSeason
-      seasonYear: $currentYear
       sort: [POPULARITY_DESC]
       isAdult: false
-    ) { ...MediaFields }
+    ) {
+      id
+      title { english romaji userPreferred }
+      coverImage { large color }
+      bannerImage
+      format
+      status
+      seasonYear
+      startDate { year }
+      episodes
+      averageScore
+      description(asHtml: false)
+      genres
+      duration
+      nextAiringEpisode { episode }
+    }
   }
-  upcoming: Page(page: 1, perPage: $shelfPerPage) {
+}
+`;
+
+const UPCOMING_QUERY = `
+query Upcoming($perPage: Int!, $season: MediaSeason!, $year: Int!) {
+  Page(page: 1, perPage: $perPage) {
     ${PAGE_INFO}
     media(
       type: ANIME
       status: NOT_YET_RELEASED
-      season: $nextSeason
-      seasonYear: $nextYear
+      season: $season
+      seasonYear: $year
       sort: [POPULARITY_DESC]
       isAdult: false
-    ) { ...MediaFields }
+    ) {
+      id
+      title { english romaji userPreferred }
+      coverImage { large color }
+      format
+      status
+      season
+      seasonYear
+      startDate { year month day }
+      episodes
+      averageScore
+    }
   }
 }
-${MEDIA_FIELDS}
+`;
+
+const TRENDING_COMPACT_QUERY = `
+query TrendingCompact(
+  $page: Int!
+  $perPage: Int!
+  $season: MediaSeason!
+  $year: Int!
+) {
+  Page(page: $page, perPage: $perPage) {
+    ${PAGE_INFO}
+    media(
+      type: ANIME
+      season: $season
+      seasonYear: $year
+      sort: [TRENDING_DESC]
+      isAdult: false
+    ) { ...CompactMedia }
+  }
+}
+${COMPACT_FIELDS}
+`;
+
+const TRENDING_EXPANDED_QUERY = `
+query TrendingExpanded(
+  $page: Int!
+  $perPage: Int!
+  $season: MediaSeason!
+  $year: Int!
+) {
+  Page(page: $page, perPage: $perPage) {
+    ${PAGE_INFO}
+    media(
+      type: ANIME
+      season: $season
+      seasonYear: $year
+      sort: [TRENDING_DESC]
+      isAdult: false
+    ) { ...ExpandedMedia }
+  }
+}
+${COMPACT_FIELDS}
+${EXPANDED_FIELDS}
+`;
+
+const POPULAR_QUERY = `
+query Popular($page: Int!, $perPage: Int!) {
+  Page(page: $page, perPage: $perPage) {
+    ${PAGE_INFO}
+    media(type: ANIME, sort: [POPULARITY_DESC], isAdult: false) {
+      ...CompactMedia
+    }
+  }
+}
+${COMPACT_FIELDS}
+`;
+
+const TOP_RATED_QUERY = `
+query TopRated($page: Int!, $perPage: Int!) {
+  Page(page: $page, perPage: $perPage) {
+    ${PAGE_INFO}
+    media(type: ANIME, sort: [SCORE_DESC], isAdult: false) {
+      ...CompactMedia
+    }
+  }
+}
+${COMPACT_FIELDS}
 `;
 
 const MEDIA_PAGE_QUERY = `
@@ -346,16 +425,30 @@ query MediaPage(
       format: $format
       status: $status
       sort: $sort
-    ) { ...MediaFields }
-  }
-}
-${MEDIA_FIELDS}
-`;
-
-const MEDIA_MAL_ID_QUERY = `
-query MediaMalId($id: Int!) {
-  Media(id: $id, type: ANIME) {
-    idMal
+    ) {
+      id
+      idMal
+      title { romaji english native userPreferred }
+      description(asHtml: false)
+      coverImage { extraLarge large color }
+      bannerImage
+      type
+      format
+      status
+      season
+      seasonYear
+      startDate { year month day }
+      episodes
+      duration
+      averageScore
+      meanScore
+      popularity
+      genres
+      isAdult
+      nextAiringEpisode { episode airingAt timeUntilAiring }
+      trailer { id site thumbnail }
+      siteUrl
+    }
   }
 }
 `;
@@ -363,108 +456,95 @@ query MediaMalId($id: Int!) {
 const MEDIA_BASIC_QUERY = `
 query MediaBasic($id: Int!) {
   Media(id: $id, type: ANIME) {
-    ...MediaFields
+    id
+    idMal
+    title { romaji english native userPreferred }
+    description(asHtml: false)
+    coverImage { extraLarge large color }
+    bannerImage
+    type
+    format
+    status
+    season
+    seasonYear
+    startDate { year month day }
+    episodes
+    duration
+    averageScore
+    meanScore
+    popularity
+    genres
+    isAdult
+    nextAiringEpisode { episode airingAt timeUntilAiring }
+    trailer { id site thumbnail }
+    siteUrl
     streamingEpisodes { title thumbnail url site }
   }
-}
-${MEDIA_FIELDS}
-`;
-
-const SUMMARY_MEDIA_FIELDS = `
-fragment SummaryMedia on Media {
-  id
-  idMal
-  title { romaji english native userPreferred }
-  coverImage { extraLarge large color }
-  bannerImage
-  type
-  format
-  status
-  episodes
-  season
-  seasonYear
-  startDate { year month day }
-  averageScore
-  popularity
 }
 `;
 
 const MEDIA_DETAIL_QUERY = `
-query MediaDetail(
-  $id: Int!
-  $charactersPage: Int!
-  $charactersPerPage: Int!
-  $recommendationsPerPage: Int!
-) {
+query MediaDetail($id: Int!) {
   Media(id: $id, type: ANIME) {
-    ...MediaFields
-    synonyms
+    id
+    idMal
+    title { english romaji userPreferred }
+    description(asHtml: false)
+    coverImage { extraLarge large color }
+    bannerImage
+    format
+    status
+    season
+    seasonYear
+    startDate { year month day }
     endDate { year month day }
-    source
+    episodes
+    duration
+    averageScore
+    meanScore
+    genres
+    isAdult
     countryOfOrigin
-    favourites
-    tags {
-      id
-      name
-      description
-      category
-      rank
-      isGeneralSpoiler
-      isMediaSpoiler
-      isAdult
-    }
+    siteUrl
+    nextAiringEpisode { episode }
     studios {
       edges {
-        isMain
-        node { id name siteUrl }
+        node { name }
       }
     }
+    trailer { id }
     relations {
       edges {
         relationType
-        node { ...SummaryMedia }
-      }
-    }
-    characters(
-      page: $charactersPage
-      perPage: $charactersPerPage
-      sort: [ROLE, RELEVANCE, ID]
-    ) {
-      pageInfo { hasNextPage }
-      edges {
-        role
         node {
           id
-          name { full native alternative }
-          image { large medium }
-          description
-          siteUrl
-        }
-        voiceActors(language: JAPANESE) {
-          id
-          name { full native }
-          image { large }
-          languageV2
+          title { english romaji userPreferred }
+          coverImage { large extraLarge }
+          bannerImage
+          format
+          seasonYear
+          startDate { year }
         }
       }
     }
-    recommendations(
-      page: 1
-      perPage: $recommendationsPerPage
-      sort: RATING_DESC
-    ) {
+    recommendations(page: 1, perPage: 12, sort: RATING_DESC) {
       nodes {
         rating
-        mediaRecommendation { ...SummaryMedia }
+        mediaRecommendation {
+          id
+          title { english romaji userPreferred }
+          coverImage { large color }
+          format
+          status
+          seasonYear
+          startDate { year }
+          episodes
+          averageScore
+        }
       }
     }
-    externalLinks { id url site type }
-    streamingEpisodes { title thumbnail url site }
-    rankings { rank type allTime season year context }
   }
 }
-${MEDIA_FIELDS}
-${SUMMARY_MEDIA_FIELDS}
 `;
 
 type GraphQLResponse<T> = {
@@ -522,38 +602,86 @@ async function anilist<T>(
   return body.data;
 }
 
-export async function fetchHomeFeed(
-  page: number,
-  perPage: number,
-): Promise<HomeFeed> {
-  const current = currentSeason();
-  const next = nextSeason(current);
+function requirePage<T>(page: AniListPageOf<T> | null, operation: string) {
+  if (!page) {
+    throw new UpstreamError(`AniList returned an empty page for ${operation}`);
+  }
+  return page;
+}
 
-  const data = await anilist<HomeFeed>(
-    HOME_QUERY,
-    {
-      page,
-      perPage,
-      shelfPerPage: 6,
-      currentSeason: current.season,
-      currentYear: current.year,
-      nextSeason: next.season,
-      nextYear: next.year,
-    },
-    "home",
+export async function fetchTopAiring(): Promise<AniListPageOf<AniListTopAiringMedia>> {
+  const data = await anilist<{
+    Page: AniListPageOf<AniListTopAiringMedia> | null;
+  }>(TOP_AIRING_QUERY, { perPage: 6 }, "top_airing");
+
+  return requirePage(data.Page, "top airing");
+}
+
+export async function fetchUpcoming(
+  season: Season,
+  year: number,
+): Promise<AniListPageOf<AniListUpcomingMedia>> {
+  const data = await anilist<{
+    Page: AniListPageOf<AniListUpcomingMedia> | null;
+  }>(UPCOMING_QUERY, { perPage: 6, season, year }, "upcoming");
+
+  return requirePage(data.Page, "upcoming");
+}
+
+export async function fetchTrendingCompact(input: {
+  page: number;
+  perPage: number;
+  season: Season;
+  year: number;
+}): Promise<AniListCompactPage> {
+  const data = await anilist<{ Page: AniListCompactPage | null }>(
+    TRENDING_COMPACT_QUERY,
+    input,
+    "trending_compact",
   );
 
-  if (
-    !data.trending ||
-    !data.popular ||
-    !data.topRated ||
-    !data.topAiring ||
-    !data.upcoming
-  ) {
-    throw new UpstreamError("AniList returned an incomplete home feed");
-  }
+  return requirePage(data.Page, "compact trending");
+}
 
-  return data;
+export async function fetchTrendingExpanded(input: {
+  page: number;
+  perPage: number;
+  season: Season;
+  year: number;
+}): Promise<AniListExpandedPage> {
+  const data = await anilist<{ Page: AniListExpandedPage | null }>(
+    TRENDING_EXPANDED_QUERY,
+    input,
+    "trending_expanded",
+  );
+
+  return requirePage(data.Page, "expanded trending");
+}
+
+export async function fetchPopular(
+  page: number,
+  perPage: number,
+): Promise<AniListCompactPage> {
+  const data = await anilist<{ Page: AniListCompactPage | null }>(
+    POPULAR_QUERY,
+    { page, perPage },
+    "popular",
+  );
+
+  return requirePage(data.Page, "popular");
+}
+
+export async function fetchTopRated(
+  page: number,
+  perPage: number,
+): Promise<AniListCompactPage> {
+  const data = await anilist<{ Page: AniListCompactPage | null }>(
+    TOP_RATED_QUERY,
+    { page, perPage },
+    "top_rated",
+  );
+
+  return requirePage(data.Page, "top rated");
 }
 
 export async function fetchMediaPage(input: MediaPageInput): Promise<AniListPage> {
@@ -585,22 +713,6 @@ export async function fetchMediaPage(input: MediaPageInput): Promise<AniListPage
   return data.Page;
 }
 
-/**
- * Detail needs the MAL id before the full AniList payload has resolved so the
- * MAL scrape can start in parallel. This costs one extra small query per cache
- * miss (about 0.35s against a 0.7s detail query) and saves the whole MAL
- * scrape from running after the detail query instead of alongside it.
- */
-export async function fetchMediaMalId(id: number): Promise<number | null> {
-  const data = await anilist<{ Media: { idMal: number | null } | null }>(
-    MEDIA_MAL_ID_QUERY,
-    { id },
-    "media_mal_id",
-  );
-
-  return data.Media?.idMal ?? null;
-}
-
 export async function fetchMediaBasic(id: number): Promise<AniListMediaBasic> {
   const data = await anilist<{ Media: AniListMediaBasic | null }>(
     MEDIA_BASIC_QUERY,
@@ -615,24 +727,10 @@ export async function fetchMediaBasic(id: number): Promise<AniListMediaBasic> {
   return data.Media;
 }
 
-export type MediaDetailOptions = {
-  charactersPage?: number;
-  charactersPerPage?: number;
-  recommendationsPerPage?: number;
-};
-
-export async function fetchMediaDetail(
-  id: number,
-  options: MediaDetailOptions = {},
-): Promise<AniListMediaDetail> {
-  const data = await anilist<{ Media: AniListMediaDetail | null }>(
+export async function fetchMediaDetail(id: number): Promise<AniListDetailMedia> {
+  const data = await anilist<{ Media: AniListDetailMedia | null }>(
     MEDIA_DETAIL_QUERY,
-    {
-      id,
-      charactersPage: options.charactersPage ?? 1,
-      charactersPerPage: options.charactersPerPage ?? 25,
-      recommendationsPerPage: options.recommendationsPerPage ?? 12,
-    },
+    { id },
     "media_detail",
   );
 

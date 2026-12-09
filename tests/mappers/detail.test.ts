@@ -1,16 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mapAnimeSummary, mapMediaDetail } from "../../src/mappers/detail";
-import type { MalEnrichment } from "../../src/providers/mal";
 import { detailMedia, media } from "../fixtures";
-
-const mal: MalEnrichment = {
-  malId: 52991,
-  score: 9.24,
-  scoredBy: 957611,
-  pictures: [
-    { image: "https://cdn.myanimelist.net/images/anime/1.jpg", thumbnail: null },
-  ],
-};
 
 describe("mapAnimeSummary", () => {
   test("maps the compact relation/recommendation shape", () => {
@@ -27,58 +17,83 @@ describe("mapAnimeSummary", () => {
 });
 
 describe("mapMediaDetail", () => {
-  test("maps every detail-page section", () => {
-    const detail = mapMediaDetail(detailMedia, mal);
+  test("maps the 24-field detail contract", () => {
+    const detail = mapMediaDetail(detailMedia);
 
-    expect(detail.bannerImage).toBe("https://img/banner.jpg");
-    expect(detail.endDate).toBe("2024-03-22");
-    expect(detail.source).toBe("MANGA");
-    expect(detail.countryOfOrigin).toBe("JP");
-    expect(detail.favourites).toBe(100000);
-    expect(detail.synonyms).toEqual(["Frieren at the Funeral"]);
-
-    expect(detail.tags).toHaveLength(1);
-    expect(detail.tags[0].name).toBe("Magic");
-    expect(detail.tags[0].isMediaSpoiler).toBe(false);
-
-    expect(detail.studios).toEqual([
-      {
-        id: 11,
-        name: "MADHOUSE",
-        siteUrl: "https://anilist.co/studio/11",
-        isMain: true,
-      },
-    ]);
-
-    expect(detail.relations[0].relationType).toBe("SEQUEL");
-    expect(detail.relations[0].media.title.romaji).toBe("Frieren Season 2");
-
-    expect(detail.characters.hasNextPage).toBe(true);
-    expect(detail.characters.items[0].role).toBe("MAIN");
-    expect(detail.characters.items[0].name.full).toBe("Frieren");
-    expect(detail.characters.items[0].voiceActors[0].name).toBe(
-      "Atsumi Tanezaki",
-    );
-
-    expect(detail.recommendations[0].rating).toBe(100);
-    expect(detail.recommendations[0].media.title.romaji).toBe(
-      "Violet Evergarden",
-    );
-
-    expect(detail.externalLinks[0].site).toBe("Official Site");
-    expect(detail.streamingEpisodes).toHaveLength(2);
-    expect(detail.rankings[0].rank).toBe(1);
-    expect(detail.mal?.score).toBe(9.24);
-    expect(detail.mal?.pictures).toHaveLength(1);
+    expect(Object.keys(detail)).toHaveLength(24);
+    expect(detail).toMatchObject({
+      id: 154587,
+      malId: 52991,
+      format: "TV",
+      status: "FINISHED",
+      rating: 91,
+      totalEpisodes: 28,
+      currentEpisode: 28,
+      duration: 24,
+      season: "FALL",
+      year: 2023,
+      countryOfOrigin: "JP",
+      isAdult: false,
+      siteUrl: "https://anilist.co/anime/154587",
+    });
+    expect(detail.title).toEqual({
+      english: "Frieren: Beyond Journey's End",
+      romaji: "Sousou no Frieren",
+      userPreferred: "Sousou no Frieren",
+    });
+    expect(detail.startDate).toEqual({ year: 2023, month: 9, day: 29 });
+    expect(detail.endDate).toEqual({ year: 2024, month: 3, day: 22 });
+    expect(detail.studios).toEqual([{ name: "MADHOUSE" }]);
+    expect(detail.trailer).toEqual({ id: "abc" });
+    expect(detail).not.toHaveProperty("characters");
+    expect(detail).not.toHaveProperty("mal");
   });
 
-  test("handles a missing MAL payload", () => {
-    const detail = mapMediaDetail(detailMedia, null);
-    expect(detail.mal).toBeNull();
+  test("keeps only prequel and sequel relations", () => {
+    const detail = mapMediaDetail(detailMedia);
+
+    expect(detail.relations).toHaveLength(1);
+    expect(detail.relations[0]).toEqual({
+      relationType: "SEQUEL",
+      media: {
+        id: 180000,
+        title: {
+          english: "Frieren Season 2",
+          romaji: "Frieren Season 2",
+          userPreferred: "Frieren Season 2",
+        },
+        image: "https://img/s2.jpg",
+        cover: "https://img/s2-xl.jpg",
+        format: "TV",
+        year: 2026,
+      },
+    });
+  });
+
+  test("maps recommendations with the compact 9-field media shape", () => {
+    const detail = mapMediaDetail(detailMedia);
+
+    expect(detail.recommendations).toHaveLength(1);
+    expect(detail.recommendations[0].rating).toBe(100);
+    expect(detail.recommendations[0].media).toEqual({
+      id: 200000,
+      title: {
+        english: "Violet Evergarden",
+        romaji: "Violet Evergarden",
+        userPreferred: "Violet Evergarden",
+      },
+      image: "https://img/ve.jpg",
+      color: "#222222",
+      format: "TV",
+      status: "FINISHED",
+      year: 2018,
+      totalEpisodes: 13,
+      rating: 86,
+    });
   });
 
   test("sanitizes the description like list responses", () => {
-    expect(mapMediaDetail(detailMedia, null).description).toBe(
+    expect(mapMediaDetail(detailMedia).description).toBe(
       "A story.\n\n(Source: Crunchyroll)",
     );
   });
