@@ -444,3 +444,34 @@ describe("getAnimeEpisodes", () => {
     });
   });
 });
+
+describe("episode cache TTL", () => {
+  test("keeps a completed list for 30 days", async () => {
+    const entry = await loadAnimeEpisodes(154587, "megaplay", false, deps());
+
+    expect(entry.cacheSeconds).toBe(2_592_000);
+  });
+
+  test("expires an airing list with the next episode", async () => {
+    const entry = await loadAnimeEpisodes(
+      154587,
+      "megaplay",
+      false,
+      deps({
+        fetchMediaBasic: async () => ({
+          ...basicMedia,
+          status: "RELEASING",
+          episodes: 12,
+          nextAiringEpisode: {
+            episode: 6,
+            airingAt: 1_796_918_400,
+            timeUntilAiring: 86_400,
+          },
+        }),
+        getMalMetadata: async () => ({ ...malMetadata, episodes: 12 }),
+      }),
+    );
+
+    expect(entry.cacheSeconds).toBe(86_100);
+  });
+});

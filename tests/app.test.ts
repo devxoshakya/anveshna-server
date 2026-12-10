@@ -33,6 +33,14 @@ describe("app wiring", () => {
     expect(JSON.parse(body).paths["/api/home"]).toBeDefined();
   });
 
+  test("does not let a cached spec hide newly added endpoints", async () => {
+    const spec = await app.request("/openapi.json");
+    expect(spec.headers.get("Cache-Control")).toBe("no-store");
+
+    const docs = await app.request("/docs");
+    expect(docs.headers.get("Cache-Control")).toBe("no-store");
+  });
+
   test("serves the Scalar docs page", async () => {
     const response = await app.request("/docs");
     expect(response.status).toBe(200);

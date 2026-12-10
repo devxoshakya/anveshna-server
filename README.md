@@ -148,10 +148,10 @@ Environment variables:
 | `CACHE_TTL_HOME` | `1800` | Home response cache TTL (seconds) |
 | `CACHE_TTL_TRENDING` | `1800` | Trending response cache TTL (seconds) |
 | `CACHE_TTL_SEARCH` | `600` | Search response cache TTL (seconds) |
-| `CACHE_TTL_DETAIL` | `86400` | Detail response cache TTL (seconds) |
+| `CACHE_TTL_DETAIL` | `86400` | Detail response cache TTL (seconds); shortened to the next airing episode |
 | `CACHE_TTL_MAPPING` | `604800` | Provider mapping / TMDB show cache (seconds) |
-| `CACHE_TTL_EPISODES` | `3600` | Ongoing episode list cache (seconds) |
-| `CACHE_TTL_EPISODES_COMPLETED` | `86400` | Completed episode list cache (seconds) |
+| `CACHE_TTL_EPISODES` | `3600` | Ongoing episode list cache (seconds); an airing show only keeps it until its next episode |
+| `CACHE_TTL_EPISODES_COMPLETED` | `2592000` | Completed episode list cache (seconds) |
 | `CACHE_TTL_STREAM` | `300` | Resolved stream cache (seconds) |
 | `CACHE_TTL_TRANSIENT` | `90` | Negative/transient cache (seconds) |
 | `UPSTREAM_CONCURRENCY` | `6` | Global provider/upstream slots |

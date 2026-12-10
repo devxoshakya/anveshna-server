@@ -31,11 +31,36 @@ export const CACHE_TTL = {
   search: envTtl("CACHE_TTL_SEARCH", 600),
   detail: envTtl("CACHE_TTL_DETAIL", 86_400),
   episodes: envTtl("CACHE_TTL_EPISODES", 3_600),
-  episodesCompleted: envTtl("CACHE_TTL_EPISODES_COMPLETED", 86_400),
+  episodesCompleted: envTtl("CACHE_TTL_EPISODES_COMPLETED", 2_592_000),
   streams: envTtl("CACHE_TTL_STREAM", 300),
   mapping: envTtl("CACHE_TTL_MAPPING", 604_800),
   transient: envTtl("CACHE_TTL_TRANSIENT", 90),
 };
+
+/** Slack before the next episode airs, so the episode list is refreshed with it. */
+const AIRING_TTL_SLACK_SECONDS = 300;
+/** Upper bound for an airing TTL: a long break between cours still gets refreshed. */
+const AIRING_TTL_MAX_SECONDS = 604_800;
+
+/**
+ * TTL that expires when the next episode airs, so a cached episode list is
+ * rebuilt for the new episode. Falls back when AniList reports no next airing
+ * episode (finished, cancelled or unknown).
+ */
+export function airingTtl(
+  next: { timeUntilAiring: number } | null | undefined,
+  fallback: number,
+): number {
+  const remaining = next?.timeUntilAiring;
+  if (remaining === undefined || !Number.isFinite(remaining) || remaining <= 0) {
+    return fallback;
+  }
+
+  return Math.min(
+    Math.max(remaining - AIRING_TTL_SLACK_SECONDS, 60),
+    AIRING_TTL_MAX_SECONDS,
+  );
+}
 
 export type CacheBackend = {
   get<T>(key: string): Promise<T | undefined>;
