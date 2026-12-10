@@ -9,7 +9,7 @@ A read-only REST facade for the Anveshna anime UI. It combines the public
 AniList GraphQL API with two streaming providers and a small MAL enrichment
 layer:
 
-- AniList: field-selected listings, 24-field detail, relations,
+- AniList: field-selected listings, 25-field detail, relations,
   recommendations, studios, trailer and next airing data.
 - Anikoto: title/slug-based sub, dub and raw servers.
 - MegaPlay: AniList/MAL-ID-native sub, dub and raw streams.
@@ -277,15 +277,16 @@ parameter.
 
 ### `/api/anime/:id`
 
-Returns one `data` object with exactly 24 top-level fields:
+Returns one `data` object with exactly 25 top-level fields:
 
 ```ts
 {
   id, malId,
   title: { english, romaji, userPreferred },
   image, cover, description, genres,
-  format, status, rating, totalEpisodes, currentEpisode, duration,
-  season, year,
+  format, status, rating, totalEpisodes, currentEpisode,
+  nextAiringEpisode: { episode, airingAt, timeUntilAiring } | null,
+  duration, season, year,
   startDate: { year, month, day } | null,
   endDate: { year, month, day } | null,
   countryOfOrigin, isAdult,
@@ -304,9 +305,12 @@ Returns one `data` object with exactly 24 top-level fields:
 ```
 
 Only PREQUEL and SEQUEL relations are returned. Recommendations are limited to
-12. Characters, tags, external links, streaming episodes, rankings, next-airing
-data and the MAL score gallery are no longer part of this payload; the one
-detail GraphQL query contains none of them. `malId` is the AniList `idMal`.
+12. Characters, tags, external links, streaming episodes, rankings and the MAL
+score gallery are not part of this payload; the one detail GraphQL query
+contains none of them. `malId` is the AniList `idMal`. `nextAiringEpisode` is
+AniList's scheduling data (episode number, `airingAt` Unix seconds,
+`timeUntilAiring` seconds) and is `null` once a show has finished; it is the
+client's countdown source and the server's cache-expiry input.
 
 
 ### `/api/anime/:id/episodes`
@@ -427,10 +431,14 @@ configured TTLs:
 - Trending compact / expanded: 12 hours (`CACHE_TTL_TRENDING_COMPACT`,
   `CACHE_TTL_TRENDING_EXPANDED`).
 - Popular / top rated: 7 days (`CACHE_TTL_POPULAR`, `CACHE_TTL_TOP_RATED`).
-- Anime detail: 24 hours (`CACHE_TTL_DETAIL`).
-- Episode lists: 1 hour ongoing (`CACHE_TTL_EPISODES`), 24 hours completed
-  (`CACHE_TTL_EPISODES_COMPLETED`). A payload whose TMDB metadata is incomplete
-  is cached for 30 seconds instead.
+- Anime detail: 24 hours (`CACHE_TTL_DETAIL`), shortened to
+  `timeUntilAiring` once AniList reports a next episode, so the payload is
+  rebuilt for it.
+- Episode lists: 1 hour ongoing (`CACHE_TTL_EPISODES`), 30 days completed
+  (`CACHE_TTL_EPISODES_COMPLETED`). An airing list uses
+  `airingTtl(nextAiringEpisode, …)`: five minutes before the next episode airs,
+  clamped to 60 seconds minimum and 7 days maximum. A payload whose TMDB
+  metadata is incomplete is cached for 30 seconds instead.
 - Search: 10 minutes.
 - Resolved streams: 5 minutes (`CACHE_TTL_STREAM`).
 - Negative/transient results: 90 seconds (`CACHE_TTL_TRANSIENT`).
@@ -456,9 +464,10 @@ Response `Cache-Control`:
 - Trending: 12 hours.
 - Popular / top rated: 7 days.
 - Search: 1 minute.
-- Detail: 6 hours.
-- Episodes: 1 hour; 30 seconds when a TMDB lookup failed transiently and the
-  payload is therefore partial.
+- Detail: 6 hours, or the next airing window when that is sooner.
+- Episodes: the same TTL as the cache entry (30 days once completed, the next
+  airing window while airing); 30 seconds when a TMDB lookup failed transiently
+  and the payload is therefore partial.
 - Streams: 5 minutes.
 - HLS playlist proxy: 30 seconds.
 - Subtitle proxy: 1 hour.
@@ -707,13 +716,13 @@ does not require Docker Compose there.
     because it has no projection parameter. Exact byte deltas are recorded in
     `API_REFACTOR_REPORT.md`.
 
-37. **Detail is one 24-field query, no MAL fan-out.** `/api/anime/:id` selects
+37. **Detail is one 25-field query, no MAL fan-out.** `/api/anime/:id` selects
     only the fields it returns: core metadata, studios by name, trailer id,
-    PREQUEL/SEQUEL relations and 12 recommendations. The small `idMal` query and
-    the MAL score/picture scrape were removed, so a miss is one AniList request;
-    the detail TTL is unchanged. Characters, tags, links, rankings and
-    next-airing data were dropped from this payload by contract, not by
-    accident.
+    PREQUEL/SEQUEL relations, 12 recommendations and `nextAiringEpisode`. The
+    small `idMal` query and the MAL score/picture scrape were removed, so a miss
+    is one AniList request. Characters, tags, links and rankings were dropped
+    from this payload by contract, not by accident; `nextAiringEpisode` came
+    back by request (decision 40).
 
 38. **Optimized datasets have their own TTLs and keys.** TTLs live in
     `CACHE_TTL` (`CACHE_TTL_TOP_AIRING`, `_UPCOMING`, `_TRENDING_COMPACT`,
@@ -722,13 +731,35 @@ does not require Docker Compose there.
     reuse the browse rate limit. `anveshna_cache_refresh_total{dataset}` makes
     expiry-driven refreshes visible without a per-key cardinality risk.
 
+39. **The OpenAPI document is never cached.** `/openapi.json` and `/docs` answer
+    with `Cache-Control: no-store`. The spec is still built once per process,
+    but a browser or CDN can no longer keep serving a document from before a
+    deploy, which is what hid `/api/popular`, `/api/top-rated` and
+    `/api/proxy/segment` from the docs.
+
+40. **Cache expiry follows the broadcast schedule, and rate limits are
+    honored.** `/api/anime/:id` returns AniList's `nextAiringEpisode`
+    (`episode`, `airingAt`, `timeUntilAiring`) so the UI can count down without
+    another API. The same value drives caching: an airing detail or episode
+    list is cached until five minutes before the next episode
+    (`airingTtl`, min 60s, max 7 days) instead of a fixed hour or day, and a
+    completed episode list is cached for 30 days because it cannot change again.
+    `Cache-Control` mirrors the chosen TTL. AniList requests now retry once on
+    429/5xx when `Retry-After` is 2 seconds or less, matching TMDB's existing
+    retry; a longer `Retry-After` fails fast with the usual 502 rather than
+    pinning the request. The episode cache key was not bumped: the payload shape
+    is unchanged, and entries cached before this change simply get their new TTL
+    when they refresh.
+
 ## Out of scope / known limits
 
 - Redis is the only response cache; there is no background refresh.
 - Per-client rate limits are per process (`hono-rate-limiter` memory store);
   multiple API replicas each enforce their own window. Use a shared store only
   if the API scales horizontally.
-- No retry on AniList 429/5xx; the client gets a 502. Provider calls have
+- AniList 429/5xx is retried once, and only when `Retry-After` asks for 2
+  seconds or less; a longer wait returns a 502 instead of holding the request.
+  Provider calls have
   per-request timeouts and per-server failures.
 - No image proxying; AniList/MAL CDN URLs are returned directly.
 - No playback history, downloads or `/watch` pages.
@@ -749,7 +780,7 @@ does not require Docker Compose there.
 - [ ] `bun test` passes.
 - [ ] `bun run typecheck` passes.
 - [ ] `bun src/server.ts` starts successfully.
-- [ ] `/openapi.json` includes the route and `/docs` renders.
+- [ ] `/openapi.json` includes the route (served `no-store`) and `/docs` renders.
 - [ ] Docker image builds and `/health` is healthy.
 - [ ] New decisions recorded in this file.
 - [ ] New metrics added to `monitoring/metrics.md` with bounded labels and a

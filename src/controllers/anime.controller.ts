@@ -1,3 +1,4 @@
+import { airingTtl } from "../lib/cache";
 import type {
   EpisodeParams,
   EpisodeQuery,
@@ -18,6 +19,8 @@ type EpisodeDeps = {
 const EPISODE_CACHE_SECONDS = 3_600;
 /** Metadata was incomplete, so clients should re-check sooner. */
 const PARTIAL_EPISODE_CACHE_SECONDS = 30;
+/** Browser cache cap for detail; a next airing sooner than this shortens it. */
+const DETAIL_CACHE_SECONDS = 21_600;
 
 type StreamDeps = {
   getEpisodeStreams: typeof getEpisodeStreams;
@@ -27,7 +30,15 @@ export async function getAnimeDetailPage(
   id: number,
   deps: DetailDeps = { getAnimeDetail },
 ) {
-  return { data: await deps.getAnimeDetail(id) };
+  const detail = await deps.getAnimeDetail(id);
+
+  return {
+    data: detail,
+    cacheSeconds: Math.min(
+      airingTtl(detail.nextAiringEpisode, DETAIL_CACHE_SECONDS),
+      DETAIL_CACHE_SECONDS,
+    ),
+  };
 }
 
 export async function getAnimeEpisodesPage(
@@ -44,7 +55,7 @@ export async function getAnimeEpisodesPage(
     data: entry.data,
     cacheSeconds: entry.partial
       ? PARTIAL_EPISODE_CACHE_SECONDS
-      : EPISODE_CACHE_SECONDS,
+      : (entry.cacheSeconds ?? EPISODE_CACHE_SECONDS),
   };
 }
 

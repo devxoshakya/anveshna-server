@@ -1,6 +1,7 @@
-import { CACHE_TTL, responseCache } from "../lib/cache";
+import { airingTtl, CACHE_TTL, responseCache } from "../lib/cache";
 import { recordCacheRefresh } from "../lib/metrics";
 import { mapMediaDetail } from "../mappers/detail";
+import type { AnimeDetail } from "../schemas/detail";
 import { fetchMediaDetail } from "./anilist";
 
 type Deps = {
@@ -11,9 +12,10 @@ export async function getAnimeDetail(
   id: number,
   deps: Deps = { fetchMediaDetail },
 ) {
-  return responseCache.getOrSet(
+  return responseCache.getOrSet<AnimeDetail>(
     `anime:${id}`,
-    CACHE_TTL.detail,
+    // Airing shows refresh with the next episode instead of after a fixed day.
+    (detail) => airingTtl(detail.nextAiringEpisode, CACHE_TTL.detail),
     async () => {
       recordCacheRefresh("anime_detail");
       return mapMediaDetail(await deps.fetchMediaDetail(id));

@@ -95,6 +95,13 @@ export function mapMediaDetail(media: AniListDetailMedia): AnimeDetail {
     rating: media.averageScore ?? media.meanScore ?? null,
     totalEpisodes: media.episodes ?? null,
     currentEpisode: airedEpisode(media),
+    nextAiringEpisode: media.nextAiringEpisode
+      ? {
+          episode: media.nextAiringEpisode.episode,
+          airingAt: media.nextAiringEpisode.airingAt,
+          timeUntilAiring: media.nextAiringEpisode.timeUntilAiring,
+        }
+      : null,
     duration: media.duration ?? null,
     season: media.season ?? null,
     year: media.seasonYear ?? media.startDate?.year ?? null,

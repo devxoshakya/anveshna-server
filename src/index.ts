@@ -100,7 +100,9 @@ let openApiDocument: string | null = null;
 /**
  * Building the spec walks every route and costs ~110ms, so it is built once per
  * process instead of on every request. Each deploy ships a new process, so the
- * document always matches the running code.
+ * document always matches the running code. It must not be cached by a browser
+ * or CDN: a stale spec hides newly added endpoints from /docs for as long as
+ * the cache lives.
  */
 app.get("/openapi.json", async (c) => {
   if (!openApiDocument) {
@@ -111,18 +113,20 @@ app.get("/openapi.json", async (c) => {
 
   return c.body(openApiDocument, 200, {
     "Content-Type": "application/json",
-    "Cache-Control": "public, max-age=300",
+    "Cache-Control": "no-store",
   });
 });
 
-app.get(
-  "/docs",
-  Scalar({
-    url: "/openapi.json",
-    theme: "elysiajs",
-    pageTitle: "Anveshna API",
-  }),
-);
+const docsPage = Scalar<AppEnv>({
+  url: "/openapi.json",
+  theme: "elysiajs",
+  pageTitle: "Anveshna API",
+});
+
+app.get("/docs", (c, next) => {
+  c.header("Cache-Control", "no-store");
+  return docsPage(c, next);
+});
 
 app.notFound((c) =>
   c.json(

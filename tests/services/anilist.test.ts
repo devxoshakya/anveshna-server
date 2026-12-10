@@ -141,8 +141,47 @@ describe("AniList service", () => {
     expect(result.id).toBe(154587);
     expect(body!.variables).toEqual({ id: 154587 });
     expect(body!.query).toContain("recommendations");
+    expect(body!.query).toContain(
+      "nextAiringEpisode { episode airingAt timeUntilAiring }",
+    );
     expect(body!.query).not.toContain("characters");
     expect(body!.query).not.toContain("tags");
+  });
+
+  test("retries a rate limit once when Retry-After is a short wait", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ errors: [{ message: "slow down" }] }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "0" },
+        });
+      }
+      return new Response(JSON.stringify({ data: { Page: compactPage } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const page = await fetchPopular(1, 24);
+
+    expect(calls).toBe(2);
+    expect(page.media).toHaveLength(1);
+  });
+
+  test("does not hold the request for a long Retry-After", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ errors: [{ message: "slow down" }] }), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "60" },
+      });
+    }) as unknown as typeof fetch;
+
+    await expect(fetchPopular(1, 24)).rejects.toBeInstanceOf(UpstreamError);
+    expect(calls).toBe(1);
   });
 
   test("fetchMediaDetail maps a missing id to 404", async () => {
@@ -153,8 +192,8 @@ describe("AniList service", () => {
 
   test("AniList errors become UpstreamError", async () => {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ errors: [{ message: "rate limited" }] }), {
-        status: 429,
+      new Response(JSON.stringify({ errors: [{ message: "bad request" }] }), {
+        status: 400,
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
 

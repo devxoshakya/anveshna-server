@@ -41,6 +41,38 @@ describe("GET /api/anime/:id", () => {
     expect(response.headers.get("cache-control")).toContain("max-age=21600");
   });
 
+  test("returns the next airing episode and shortens the cache for it", async () => {
+    stubMedia({
+      ...detailMedia,
+      status: "RELEASING",
+      nextAiringEpisode: {
+        episode: 3,
+        airingAt: 1_796_918_400,
+        timeUntilAiring: 3_600,
+      },
+    });
+
+    const response = await app.request("/api/anime/154587");
+    expect(response.status).toBe(200);
+
+    const body = (await response.json()) as {
+      data: {
+        nextAiringEpisode: {
+          episode: number;
+          airingAt: number;
+          timeUntilAiring: number;
+        } | null;
+      };
+    };
+
+    expect(body.data.nextAiringEpisode).toEqual({
+      episode: 3,
+      airingAt: 1_796_918_400,
+      timeUntilAiring: 3_600,
+    });
+    expect(response.headers.get("cache-control")).toContain("max-age=3300");
+  });
+
   test("returns 404 when AniList has no media", async () => {
     stubMedia(null);
 

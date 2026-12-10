@@ -17,10 +17,10 @@ describe("mapAnimeSummary", () => {
 });
 
 describe("mapMediaDetail", () => {
-  test("maps the 24-field detail contract", () => {
+  test("maps the 25-field detail contract", () => {
     const detail = mapMediaDetail(detailMedia);
 
-    expect(Object.keys(detail)).toHaveLength(24);
+    expect(Object.keys(detail)).toHaveLength(25);
     expect(detail).toMatchObject({
       id: 154587,
       malId: 52991,
@@ -47,6 +47,26 @@ describe("mapMediaDetail", () => {
     expect(detail.trailer).toEqual({ id: "abc" });
     expect(detail).not.toHaveProperty("characters");
     expect(detail).not.toHaveProperty("mal");
+  });
+
+  test("maps the next airing episode and leaves it null when finished", () => {
+    expect(mapMediaDetail(detailMedia).nextAiringEpisode).toBeNull();
+
+    const airing = mapMediaDetail({
+      ...detailMedia,
+      status: "RELEASING",
+      nextAiringEpisode: {
+        episode: 12,
+        airingAt: 1_796_918_400,
+        timeUntilAiring: 86_400,
+      },
+    });
+
+    expect(airing.nextAiringEpisode).toEqual({
+      episode: 12,
+      airingAt: 1_796_918_400,
+      timeUntilAiring: 86_400,
+    });
   });
 
   test("keeps only prequel and sequel relations", () => {

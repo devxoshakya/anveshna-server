@@ -1,8 +1,14 @@
-import { trackProviderCall } from "../lib/metrics";
+import { recordProviderRetry, trackProviderCall } from "../lib/metrics";
 import type { Season } from "../utils/season";
 
 const ANILIST_URL = "https://graphql.anilist.co";
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Rate limits and gateway errors say nothing about the media itself. */
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const MAX_ATTEMPTS = 2;
+/** A longer wait than this is not worth holding the request for. */
+const RETRY_MAX_DELAY_MS = 2_000;
+const RETRY_BASE_DELAY_MS = 400;
 
 export class UpstreamError extends Error {
   constructor(message: string) {
@@ -166,6 +172,8 @@ export type AniListDetailMedia = {
   siteUrl: string | null;
   nextAiringEpisode: {
     episode: number;
+    airingAt: number;
+    timeUntilAiring: number;
   } | null;
   studios: {
     edges: Array<{ node: { name: string } }> | null;
@@ -506,7 +514,7 @@ query MediaDetail($id: Int!) {
     isAdult
     countryOfOrigin
     siteUrl
-    nextAiringEpisode { episode }
+    nextAiringEpisode { episode airingAt timeUntilAiring }
     studios {
       edges {
         node { name }
@@ -552,36 +560,84 @@ type GraphQLResponse<T> = {
   errors?: Array<{ message: string }>;
 };
 
+/**
+ * Wait before retrying a failed AniList request. `Retry-After` wins when it is
+ * a short wait; AniList's minutely limit can ask for a minute, which is longer
+ * than a client should wait, so the request fails with a 502 instead.
+ */
+function retryDelayMs(response: Response, attempt: number): number | null {
+  const header = response.headers.get("retry-after");
+  if (header) {
+    const seconds = Number(header);
+    const date = Date.parse(header);
+    const waitMs = Number.isFinite(seconds)
+      ? seconds * 1_000
+      : Number.isFinite(date)
+        ? date - Date.now()
+        : Number.NaN;
+    if (Number.isFinite(waitMs)) {
+      return waitMs <= RETRY_MAX_DELAY_MS ? Math.max(waitMs, 0) : null;
+    }
+  }
+  return RETRY_BASE_DELAY_MS * attempt;
+}
+
+async function requestAniList(
+  query: string,
+  variables: Record<string, unknown>,
+  operation: string,
+): Promise<Response> {
+  const deadline = Date.now() + REQUEST_TIMEOUT_MS;
+
+  for (let attempt = 1; ; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      Math.max(deadline - Date.now(), 1),
+    );
+
+    let response: Response;
+    try {
+      response = await trackProviderCall("anilist", operation, () =>
+        fetch(ANILIST_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            "User-Agent": "anveshna-server/1.0",
+          },
+          body: JSON.stringify({ query, variables }),
+          signal: controller.signal,
+        }),
+      );
+    } catch (error) {
+      throw new UpstreamError(
+        error instanceof Error ? error.message : "AniList request failed",
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const delay =
+      attempt < MAX_ATTEMPTS && RETRYABLE_STATUS.has(response.status)
+        ? retryDelayMs(response, attempt)
+        : null;
+    if (delay === null || Date.now() + delay >= deadline) return response;
+
+    recordProviderRetry(
+      "anilist",
+      response.status === 429 ? "rate_limited" : "server_error",
+    );
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}
+
 async function anilist<T>(
   query: string,
   variables: Record<string, unknown>,
   operation: string,
 ): Promise<T> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  let response: Response;
-  try {
-    response = await trackProviderCall("anilist", operation, () =>
-      fetch(ANILIST_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          "User-Agent": "anveshna-server/1.0",
-        },
-        body: JSON.stringify({ query, variables }),
-        signal: controller.signal,
-      }),
-    );
-  } catch (error) {
-    throw new UpstreamError(
-      error instanceof Error ? error.message : "AniList request failed",
-    );
-  } finally {
-    clearTimeout(timeout);
-  }
-
+  const response = await requestAniList(query, variables, operation);
   const body = (await response.json().catch(() => null)) as GraphQLResponse<T> | null;
 
   if (!response.ok || !body) {

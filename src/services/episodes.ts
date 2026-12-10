@@ -1,4 +1,4 @@
-import { CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
+import { airingTtl, CACHE_TTL, cacheKey, responseCache } from "../lib/cache";
 import { OverloadError } from "../lib/errors";
 import { recordProviderFallback } from "../lib/metrics";
 import { mapAnimeSummary } from "../mappers/detail";
@@ -237,6 +237,11 @@ export type EpisodePayload = {
   data: EpisodeListResponse["data"];
   /** At least one TMDB lookup failed transiently while this was built. */
   partial: boolean;
+  /**
+   * TTL picked from the show's next airing episode (30 days once completed).
+   * Optional because entries cached before this field existed lack it.
+   */
+  cacheSeconds?: number;
 };
 
 /**
@@ -259,6 +264,7 @@ export async function getAnimeEpisodesEntry(
     cacheKey(`episodes:v3:${anilistId}`, { provider, probe }),
     (value: EpisodePayload) => {
       if (value.partial) return PARTIAL_PAYLOAD_TTL;
+      if (value.cacheSeconds) return value.cacheSeconds;
       const status = value.data.anime.status;
       return status === "RELEASING" || status === "HIATUS"
         ? CACHE_TTL.episodes
@@ -493,8 +499,18 @@ export async function loadAnimeEpisodes(
     }
   }
 
+  // A finished list never changes again, so it is kept for 30 days. An airing
+  // list expires with the next episode, so the new episode is never hidden by
+  // a stale list.
+  const completed =
+    media.status === "FINISHED" || media.status === "CANCELLED";
+
   return {
     partial,
+    cacheSeconds: airingTtl(
+      media.nextAiringEpisode,
+      completed ? CACHE_TTL.episodesCompleted : CACHE_TTL.episodes,
+    ),
     data: {
       provider,
       probed: probe,

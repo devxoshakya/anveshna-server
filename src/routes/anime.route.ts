@@ -50,11 +50,13 @@ animeRoutes.get(
   }),
   validateParams(animeIdParamSchema),
   async (c) => {
+    const page = await getAnimeDetailPage(c.req.valid("param").id);
+    // Shortened when the next episode airs sooner than the six-hour cap.
     c.header(
       "Cache-Control",
-      "public, max-age=21600, s-maxage=21600",
+      `public, max-age=${page.cacheSeconds}, s-maxage=${page.cacheSeconds}`,
     );
-    return c.json(await getAnimeDetailPage(c.req.valid("param").id));
+    return c.json({ data: page.data });
   },
 );
 
