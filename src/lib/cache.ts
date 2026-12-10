@@ -62,6 +62,22 @@ export function airingTtl(
   );
 }
 
+/**
+ * Cached payloads keep the countdown from the moment they were loaded, so a
+ * response served an hour later would report an hour too much. Recompute it
+ * from the absolute air time, which never goes stale.
+ */
+export function freshAiring<T extends { airingAt: number; timeUntilAiring: number }>(
+  next: T | null,
+  now: number = Date.now(),
+): T | null {
+  if (!next) return null;
+  const remaining = Math.max(next.airingAt - Math.floor(now / 1_000), 0);
+  return remaining === next.timeUntilAiring
+    ? next
+    : { ...next, timeUntilAiring: remaining };
+}
+
 export type CacheBackend = {
   get<T>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown, ttlSeconds: number): Promise<unknown>;

@@ -311,6 +311,8 @@ contains none of them. `malId` is the AniList `idMal`. `nextAiringEpisode` is
 AniList's scheduling data (episode number, `airingAt` Unix seconds,
 `timeUntilAiring` seconds) and is `null` once a show has finished; it is the
 client's countdown source and the server's cache-expiry input.
+`timeUntilAiring` is recomputed from `airingAt` on every response, so a cached
+payload never reports a countdown from when it was loaded.
 
 
 ### `/api/anime/:id/episodes`
@@ -320,7 +322,14 @@ Returns:
 ```ts
 {
   data: {
+    provider,
+    probed,
     anime: AnimeSummary,
+    nextAiringEpisode: {
+      episode,
+      airingAt,
+      timeUntilAiring
+    } | null,
     episodes: [{
       number,
       title,
@@ -356,7 +365,9 @@ episode rows (title, air date, filler, recap), then AniList
 availability is probed against the player page for up to 50 aired episodes;
 `probe` governs the optional Anikoto server list. Per-episode `servers` are
 provider server counts; `summary` counts episodes that have at least one server
-of that type.
+of that type. `nextAiringEpisode` is the same value the detail route returns
+(`null` when nothing else is scheduled) and its `timeUntilAiring` is likewise
+recomputed per response; it also selects the cache TTL.
 
 ### `/api/anime/:id/episodes/:ep/streams`
 
@@ -451,7 +462,8 @@ Optimized keys are versioned (`v2:...`); the Redis store adds the
 `anveshna:v2:trending:expanded:{season}:{year}:{page}:{perPage}`,
 `anveshna:v2:popular:{page}:{perPage}`,
 `anveshna:v2:top-rated:{page}:{perPage}` and
-`anveshna:v2:anime:{id}`. Cached values are the mapped DTOs, not upstream
+`anveshna:v2:anime:v2:{id}`. Episode lists live under
+`anveshna:v2:episodes:v4:{id}`. Cached values are the mapped DTOs, not upstream
 payloads, so a hit needs no mapping and no AniList call.
 
 TTLs are jittered downward by 0-10%. A Redis read failure returns a controlled
@@ -747,9 +759,13 @@ does not require Docker Compose there.
     `Cache-Control` mirrors the chosen TTL. AniList requests now retry once on
     429/5xx when `Retry-After` is 2 seconds or less, matching TMDB's existing
     retry; a longer `Retry-After` fails fast with the usual 502 rather than
-    pinning the request. The episode cache key was not bumped: the payload shape
-    is unchanged, and entries cached before this change simply get their new TTL
-    when they refresh.
+    pinning the request. The episode list now also returns `nextAiringEpisode`,
+    so its cache key moved to `episodes:v4` (the payload shape changed) and the
+    detail key to `anime:v2` (entries cached before the field existed would
+    otherwise be served without it). Because a cached countdown ages,
+    `timeUntilAiring` is recomputed from `airingAt` when the response is served,
+    and the controller derives `Cache-Control` from that fresh value rather than
+    from the TTL chosen when the entry was stored.
 
 ## Out of scope / known limits
 

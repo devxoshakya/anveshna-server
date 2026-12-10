@@ -92,6 +92,7 @@ describe("getAnimeEpisodes", () => {
 
     expect(result.anime.title.romaji).toBe("Sousou no Frieren");
     expect(result.episodes).toHaveLength(28);
+    expect(result.nextAiringEpisode).toBeNull();
 
     const first = result.episodes[0];
     expect(first.number).toBe(1);
@@ -193,6 +194,11 @@ describe("getAnimeEpisodes", () => {
     expect(result.summary.megaplay).toEqual({ sub: 5, dub: 5, raw: 0 });
     // The published total stays in the summary; the list is what aired.
     expect(result.summary.totalEpisodes).toBe(12);
+    expect(result.nextAiringEpisode).toEqual({
+      episode: 6,
+      airingAt: 1,
+      timeUntilAiring: 1,
+    });
   });
 
   test("still returns MegaPlay episodes when no provider slug resolves", async () => {
@@ -473,5 +479,23 @@ describe("episode cache TTL", () => {
     );
 
     expect(entry.cacheSeconds).toBe(86_100);
+    expect(entry.data.nextAiringEpisode).toEqual({
+      episode: 6,
+      airingAt: 1_796_918_400,
+      timeUntilAiring: 86_400,
+    });
+  });
+
+  test("falls back to the hourly TTL when an airing show reports no next episode", async () => {
+    const entry = await loadAnimeEpisodes(
+      154587,
+      "megaplay",
+      false,
+      deps({
+        fetchMediaBasic: async () => ({ ...basicMedia, status: "RELEASING" }),
+      }),
+    );
+
+    expect(entry.cacheSeconds).toBe(3_600);
   });
 });

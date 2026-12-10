@@ -1,11 +1,11 @@
-import { airingTtl } from "../lib/cache";
+import { airingTtl, freshAiring } from "../lib/cache";
 import type {
   EpisodeParams,
   EpisodeQuery,
   StreamQuery,
 } from "../schemas/params";
 import { getAnimeDetail } from "../services/detail";
-import { getAnimeEpisodesEntry } from "../services/episodes";
+import { episodeListTtl, getAnimeEpisodesEntry } from "../services/episodes";
 import { getEpisodeStreams } from "../services/streams";
 
 type DetailDeps = {
@@ -16,7 +16,6 @@ type EpisodeDeps = {
   getAnimeEpisodesEntry: typeof getAnimeEpisodesEntry;
 };
 
-const EPISODE_CACHE_SECONDS = 3_600;
 /** Metadata was incomplete, so clients should re-check sooner. */
 const PARTIAL_EPISODE_CACHE_SECONDS = 30;
 /** Browser cache cap for detail; a next airing sooner than this shortens it. */
@@ -31,11 +30,13 @@ export async function getAnimeDetailPage(
   deps: DetailDeps = { getAnimeDetail },
 ) {
   const detail = await deps.getAnimeDetail(id);
+  // The cached countdown was computed when the payload was loaded.
+  const nextAiringEpisode = freshAiring(detail.nextAiringEpisode);
 
   return {
-    data: detail,
+    data: { ...detail, nextAiringEpisode },
     cacheSeconds: Math.min(
-      airingTtl(detail.nextAiringEpisode, DETAIL_CACHE_SECONDS),
+      airingTtl(nextAiringEpisode, DETAIL_CACHE_SECONDS),
       DETAIL_CACHE_SECONDS,
     ),
   };
@@ -50,12 +51,13 @@ export async function getAnimeEpisodesPage(
     provider: query.provider,
     probe: query.probe,
   });
+  const nextAiringEpisode = freshAiring(entry.data.nextAiringEpisode);
 
   return {
-    data: entry.data,
+    data: { ...entry.data, nextAiringEpisode },
     cacheSeconds: entry.partial
       ? PARTIAL_EPISODE_CACHE_SECONDS
-      : (entry.cacheSeconds ?? EPISODE_CACHE_SECONDS),
+      : episodeListTtl(entry.data.anime.status, nextAiringEpisode),
   };
 }
 

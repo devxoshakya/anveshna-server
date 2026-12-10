@@ -15,6 +15,7 @@ const episodes: EpisodeListResponse["data"] = {
   provider: "all",
   probed: true,
   anime: mapAnimeSummary(basicMedia),
+  nextAiringEpisode: null,
   episodes: [],
   summary: {
     totalEpisodes: 28,
@@ -77,7 +78,8 @@ describe("anime controller", () => {
     });
     expect(body.data.summary.totalEpisodes).toBe(28);
     expect(body.data.provider).toBe("all");
-    expect(body.cacheSeconds).toBe(3_600);
+    // basicMedia is finished, so the list is cached like a completed show.
+    expect(body.cacheSeconds).toBe(2_592_000);
   });
 
   test("shortens the episode cache when the metadata is partial", async () => {
@@ -91,6 +93,58 @@ describe("anime controller", () => {
 
     expect(body.cacheSeconds).toBe(30);
     expect(body.data.episodes).toEqual([]);
+  });
+
+  test("exposes the next airing episode with a fresh countdown", async () => {
+    const airingAt = Math.floor(Date.now() / 1_000) + 3_600;
+    const body = await getAnimeEpisodesPage(
+      154587,
+      { provider: "megaplay", probe: false },
+      {
+        getAnimeEpisodesEntry: async () => ({
+          data: {
+            ...episodes,
+            anime: { ...episodes.anime, status: "RELEASING" },
+            nextAiringEpisode: {
+              episode: 6,
+              airingAt,
+              // Stale value from when the payload was cached.
+              timeUntilAiring: 999_999,
+            },
+          },
+          partial: false,
+        }),
+      },
+    );
+
+    expect(body.data.nextAiringEpisode?.episode).toBe(6);
+    // Recomputed from airingAt, not passed through from the cache.
+    expect(body.data.nextAiringEpisode?.timeUntilAiring).toBeLessThanOrEqual(
+      3_600,
+    );
+    expect(body.data.nextAiringEpisode?.timeUntilAiring).toBeGreaterThan(3_000);
+    expect(body.cacheSeconds).toBeLessThanOrEqual(3_300);
+    expect(body.cacheSeconds).toBeGreaterThan(3_000);
+  });
+
+  test("recomputes a cached detail countdown from its air time", async () => {
+    const airingAt = Math.floor(Date.now() / 1_000) + 3_600;
+    const body = await getAnimeDetailPage(154587, {
+      getAnimeDetail: async () => ({
+        ...detail,
+        nextAiringEpisode: {
+          episode: 3,
+          airingAt,
+          timeUntilAiring: 999_999,
+        },
+      }),
+    });
+
+    expect(body.data.nextAiringEpisode?.timeUntilAiring).toBeLessThanOrEqual(
+      3_600,
+    );
+    expect(body.data.nextAiringEpisode?.timeUntilAiring).toBeGreaterThan(3_000);
+    expect(body.cacheSeconds).toBeLessThanOrEqual(3_300);
   });
 
   test("forwards stream params, query and base URL", async () => {

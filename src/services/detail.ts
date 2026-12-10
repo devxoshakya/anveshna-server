@@ -13,7 +13,9 @@ export async function getAnimeDetail(
   deps: Deps = { fetchMediaDetail },
 ) {
   return responseCache.getOrSet<AnimeDetail>(
-    `anime:${id}`,
+    // The v2 prefix keeps detail DTOs cached before nextAiringEpisode existed
+    // from being served without it after a deploy.
+    `anime:v2:${id}`,
     // Airing shows refresh with the next episode instead of after a fixed day.
     (detail) => airingTtl(detail.nextAiringEpisode, CACHE_TTL.detail),
     async () => {

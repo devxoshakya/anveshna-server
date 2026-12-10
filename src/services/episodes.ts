@@ -245,6 +245,21 @@ export type EpisodePayload = {
 };
 
 /**
+ * Redis TTL and `Cache-Control` for a list: a completed list never changes
+ * again, an airing one expires just before the next episode.
+ */
+export function episodeListTtl(
+  status: string | null,
+  next: { timeUntilAiring: number } | null,
+): number {
+  const completed = status === "FINISHED" || status === "CANCELLED";
+  return airingTtl(
+    next,
+    completed ? CACHE_TTL.episodesCompleted : CACHE_TTL.episodes,
+  );
+}
+
+/**
  * Episode list plus whether its metadata is complete. Routes use the flag to
  * shorten the response `Cache-Control`, so a payload built while TMDB was
  * failing is not given the full hour of browser/CDN caching.
@@ -259,16 +274,16 @@ export async function getAnimeEpisodesEntry(
 
   // The version prefix keeps entries built under older list rules (and the
   // older payload shape) out of the persistent cache: v2 added the partial
-  // metadata flag, v3 hides unaired episodes.
+  // metadata flag, v3 hides unaired episodes, v4 adds nextAiringEpisode.
   return responseCache.getOrSet(
-    cacheKey(`episodes:v3:${anilistId}`, { provider, probe }),
+    cacheKey(`episodes:v4:${anilistId}`, { provider, probe }),
     (value: EpisodePayload) => {
       if (value.partial) return PARTIAL_PAYLOAD_TTL;
       if (value.cacheSeconds) return value.cacheSeconds;
-      const status = value.data.anime.status;
-      return status === "RELEASING" || status === "HIATUS"
-        ? CACHE_TTL.episodes
-        : CACHE_TTL.episodesCompleted;
+      return episodeListTtl(
+        value.data.anime.status,
+        value.data.nextAiringEpisode ?? null,
+      );
     },
     () => loadAnimeEpisodes(anilistId, provider, probe, deps),
   );
@@ -502,19 +517,14 @@ export async function loadAnimeEpisodes(
   // A finished list never changes again, so it is kept for 30 days. An airing
   // list expires with the next episode, so the new episode is never hidden by
   // a stale list.
-  const completed =
-    media.status === "FINISHED" || media.status === "CANCELLED";
-
   return {
     partial,
-    cacheSeconds: airingTtl(
-      media.nextAiringEpisode,
-      completed ? CACHE_TTL.episodesCompleted : CACHE_TTL.episodes,
-    ),
+    cacheSeconds: episodeListTtl(media.status, media.nextAiringEpisode),
     data: {
       provider,
       probed: probe,
       anime: mapAnimeSummary(media),
+      nextAiringEpisode: media.nextAiringEpisode,
       episodes,
       summary,
     },

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AnimeSummarySchema } from "./detail";
+import { AnimeSummarySchema, NextAiringEpisodeSchema } from "./detail";
 
 export const ProviderServersSchema = z.object({
   sub: z.number().int(),
@@ -46,6 +46,7 @@ export const EpisodeListResponseSchema = z.object({
     provider: z.enum(["anikoto", "megaplay", "all"]),
     probed: z.boolean(),
     anime: AnimeSummarySchema,
+    nextAiringEpisode: NextAiringEpisodeSchema.nullable(),
     episodes: z.array(EpisodeSchema),
     summary: EpisodeSummarySchema,
   }),

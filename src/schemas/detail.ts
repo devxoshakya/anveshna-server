@@ -9,6 +9,18 @@ const dateSchema = z.object({
   day: z.number().int().nullable(),
 });
 
+export const NextAiringEpisodeSchema = z.object({
+  episode: z.number().int(),
+  airingAt: z
+    .number()
+    .int()
+    .describe("Unix seconds of the next broadcast."),
+  timeUntilAiring: z
+    .number()
+    .int()
+    .describe("Seconds until the next broadcast, recomputed on every response."),
+});
+
 /**
  * Episode and stream responses still describe the anime with the original flat
  * summary shape.
@@ -74,13 +86,7 @@ export const AnimeDetailSchema = z.object({
   rating: z.number().int().nullable(),
   totalEpisodes: z.number().int().nullable(),
   currentEpisode: z.number().int().nullable(),
-  nextAiringEpisode: z
-    .object({
-      episode: z.number().int(),
-      airingAt: z.number().int(),
-      timeUntilAiring: z.number().int(),
-    })
-    .nullable(),
+  nextAiringEpisode: NextAiringEpisodeSchema.nullable(),
   duration: z.number().int().nullable(),
   season: z.string().nullable(),
   year: z.number().int().nullable(),

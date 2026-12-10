@@ -26,7 +26,7 @@ animeRoutes.get(
     tags: ["Anime"],
     summary: "Get full anime detail",
     description:
-      "One 24-field response for the detail page: core metadata, studios, trailer, site URL, PREQUEL/SEQUEL relations and 12 recommendations. Descriptions are plain text.",
+      "One 25-field response for the detail page: core metadata, studios, trailer, site URL, PREQUEL/SEQUEL relations, 12 recommendations and the next airing episode (or null). Descriptions are plain text.",
     responses: {
       200: {
         description: "Full anime detail",
@@ -66,7 +66,7 @@ animeRoutes.get(
     tags: ["Anime"],
     summary: "Get an episode list",
     description:
-      "The list is built from MegaPlay's AniList/MAL episode range (1..N) but only contains episodes that have aired; a show airing today is included only once TMDB has a still and a real title. Each episode is enriched with MAL/TMDB metadata: title, description, ISO release date, high-quality thumbnail, filler/recap and MegaPlay sub/dub availability. provider selects extra Anikoto availability to merge (megaplay by default). Probes are capped at 50 episodes; pass probe=false to skip the optional Anikoto server probes.",
+      "The list is built from MegaPlay's AniList/MAL episode range (1..N) but only contains episodes that have aired; a show airing today is included only once TMDB has a still and a real title. Each episode is enriched with MAL/TMDB metadata: title, description, ISO release date, high-quality thumbnail, filler/recap and MegaPlay sub/dub availability. provider selects extra Anikoto availability to merge (megaplay by default). Probes are capped at 50 episodes; pass probe=false to skip the optional Anikoto server probes. The response includes nextAiringEpisode (or null) so the client can count down; the same value drives the cache expiry.",
     responses: {
       200: {
         description: "Merged episode list",

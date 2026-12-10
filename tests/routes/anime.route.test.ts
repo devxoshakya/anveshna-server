@@ -42,12 +42,13 @@ describe("GET /api/anime/:id", () => {
   });
 
   test("returns the next airing episode and shortens the cache for it", async () => {
+    const airingAt = Math.floor(Date.now() / 1_000) + 3_600;
     stubMedia({
       ...detailMedia,
       status: "RELEASING",
       nextAiringEpisode: {
         episode: 3,
-        airingAt: 1_796_918_400,
+        airingAt,
         timeUntilAiring: 3_600,
       },
     });
@@ -65,12 +66,19 @@ describe("GET /api/anime/:id", () => {
       };
     };
 
-    expect(body.data.nextAiringEpisode).toEqual({
-      episode: 3,
-      airingAt: 1_796_918_400,
-      timeUntilAiring: 3_600,
-    });
-    expect(response.headers.get("cache-control")).toContain("max-age=3300");
+    expect(body.data.nextAiringEpisode?.episode).toBe(3);
+    expect(body.data.nextAiringEpisode?.airingAt).toBe(airingAt);
+    // Recomputed from airingAt on every response.
+    expect(body.data.nextAiringEpisode?.timeUntilAiring).toBeLessThanOrEqual(
+      3_600,
+    );
+    expect(body.data.nextAiringEpisode?.timeUntilAiring).toBeGreaterThan(3_000);
+
+    const maxAge = Number(
+      response.headers.get("cache-control")?.match(/max-age=(\d+)/)?.[1],
+    );
+    expect(maxAge).toBeLessThanOrEqual(3_300);
+    expect(maxAge).toBeGreaterThan(3_000);
   });
 
   test("returns 404 when AniList has no media", async () => {

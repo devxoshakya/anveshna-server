@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { airingTtl, CACHE_TTL } from "../../src/lib/cache";
+import { airingTtl, CACHE_TTL, freshAiring } from "../../src/lib/cache";
 import { recordCacheRefresh, registry } from "../../src/lib/metrics";
 
 describe("optimized cache TTLs", () => {
@@ -26,8 +26,29 @@ describe("optimized cache TTLs", () => {
   });
 });
 
-describe("airingTtl", () => {
-  test("expires just before the next episode airs", () => {
+describe("freshAiring", () => {
+  const now = 1_800_000_000_000;
+
+  test("leaves a null or already-correct countdown alone", () => {
+    expect(freshAiring(null)).toBeNull();
+    const clue = { airingAt: 1_800_003_600, timeUntilAiring: 3_600 };
+    expect(freshAiring(clue, now)).toBe(clue);
+  });
+
+  test("recomputes a stale countdown from the absolute air time", () => {
+    expect(
+      freshAiring({ airingAt: 1_800_003_600, timeUntilAiring: 7_200 }, now),
+    ).toEqual({ airingAt: 1_800_003_600, timeUntilAiring: 3_600 });
+  });
+
+  test("clamps an episode whose air time just passed", () => {
+    expect(
+      freshAiring({ airingAt: 1_799_999_000, timeUntilAiring: 60 }, now),
+    ).toEqual({ airingAt: 1_799_999_000, timeUntilAiring: 0 });
+  });
+});
+
+describe("airingTtl", () => {  test("expires just before the next episode airs", () => {
     expect(airingTtl({ timeUntilAiring: 86_400 }, 3_600)).toBe(86_100);
   });
 
